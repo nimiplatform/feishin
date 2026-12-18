@@ -12,6 +12,7 @@ import LoginRoute from '/@/renderer/features/login/routes/login-route';
 import { ServerList } from '/@/renderer/features/servers/components/server-list';
 import { AnimatedPage } from '/@/renderer/features/shared/components/animated-page';
 import { PageErrorBoundary } from '/@/renderer/features/shared/components/page-error-boundary';
+import { useNimiMusicStudioStore } from '/@/renderer/nimi/studio-store';
 import { AppRoute } from '/@/renderer/router/routes';
 import { useCurrentServerWithCredential } from '/@/renderer/store';
 import { Button } from '/@/shared/components/button/button';
@@ -23,6 +24,7 @@ import { Stack } from '/@/shared/components/stack/stack';
 const ActionRequiredRoute = () => {
     const { t } = useTranslation();
     const currentServer = useCurrentServerWithCredential();
+    const openMusicStudio = useNimiMusicStudioStore((state) => state.open);
     const isServerRequired = !currentServer;
     const isCredentialRequired = currentServer && !currentServer.credential;
 
@@ -59,7 +61,18 @@ const ActionRequiredRoute = () => {
         <AnimatedPage>
             <PageHeader />
             <div className={styles.wrapper}>
-                <Stack className={styles.content} gap="xl">
+                <Stack className={styles.content} gap="md">
+                    <Group justify="flex-end" wrap="nowrap">
+                        <Button
+                            data-testid="nimi-music-studio-btn"
+                            leftSection={<Icon icon="related" />}
+                            onClick={openMusicStudio}
+                            size="sm"
+                            variant="default"
+                        >
+                            AI Music Studio
+                        </Button>
+                    </Group>
                     <ScrollArea className={styles.scrollArea}>
                         <Group className={styles.checkGroup} wrap="nowrap">
                             {displayedCheck && (

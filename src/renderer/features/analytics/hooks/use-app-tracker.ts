@@ -228,7 +228,7 @@ export const useAppTracker = () => {
     const hasRunOnMountRef = useRef(false);
 
     useEffect(() => {
-        if (!window.umami || isAnalyticsDisabled()) {
+        if (import.meta.env.VITE_NIMI_MODE === '1' || !window.umami || isAnalyticsDisabled()) {
             return;
         }
 

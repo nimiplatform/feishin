@@ -31,6 +31,13 @@
 
 Rewrite of [Sonixd](https://github.com/jeffvli/sonixd).
 
+## Nimi Edition (`nimi` branch)
+
+- **Upstream**: [jeffvli/feishin](https://github.com/jeffvli/feishin) (`GPL-3.0`)
+- **Upstream baseline commit**: `6945af695f2eaa81b4d483ff3810f94f3ad21503`
+- **Carriers**: `managed-web`, `web` (`access_mode: guest-preview`, `app_id: io.github.nimiplatform.feishin`)
+- **Adaptations**: Mounted `<nimi-shell>` for Nimi carriers, disabled VitePWA service workers, analytics, and external GitHub update checks, added an on-demand **AI Music Studio** (`curator` text slot & optional `artwork` image slot), and wired optional Runtime JSON storage (`feishin/v1/studio.json`) for saved curations and non-secret server bookmarks.
+
 ## Features
 
 - [x] MPV player backend

@@ -1,0 +1,58 @@
+schema_version: 2
+app_id: io.github.nimiplatform.feishin
+profile: standalone
+manifest_role: submitted-input
+carriers:
+  - managed-web
+  - web
+locales:
+  en:
+    display_name: Feishin
+    summary: Modern self-hosted music player for Navidrome, Jellyfin, and OpenSubsonic with an AI Music Curator and cover art studio.
+  zh:
+    display_name: Feishin 音乐播放器
+    summary: 支持 Navidrome、Jellyfin 与 OpenSubsonic 的现代自托管音乐客户端，内置 AI 歌单策展、唱片导赏与封面创作工作室。
+surface_tone: auto
+access_mode: guest-preview
+public_slug: feishin
+routing_mode: spa
+app_access:
+  - runtime.consume
+ai_slots:
+  - slot_id: curator
+    capability_contract: text.generate
+    label: Music Curator & Liner Notes
+    description: Generates mood and activity playlists, tracklist rationales, album liner notes, and listening reflections.
+    required: true
+  - slot_id: artwork
+    capability_contract: image.generate
+    label: Playlist Cover Art
+    description: Optional image generator for custom square playlist cover artwork.
+    required: false
+remote_access:
+  mode: direct
+storage_policy:
+  kind: nimi-mediated-default
+build:
+  output_dir: dist/renderer
+  build_command: pnpm run build
+  test_command: pnpm run test:app
+  targets:
+    desktop-universal:
+      payload_path: dist/renderer
+      runtime_entry: payload/index.html
+      build_command: pnpm run build
+    web:
+      payload_path: dist-web
+      runtime_entry: payload/index.html
+      build_command: pnpm run build:web
+local_development:
+  electron:
+    renderer_origin: http://127.0.0.1:4422
+  web:
+    command: pnpm run dev:web
+    local_port: 4422
+metadata:
+  icon: assets/icon.png
+  homepage_url: https://github.com/nimiplatform/feishin
+  support_url: https://github.com/nimiplatform/feishin/issues

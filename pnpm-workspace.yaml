@@ -1,10 +1,8 @@
-allowBuilds:
-    abstract-socket: true
-    electron: false
-    electron-winstaller: true
-    esbuild: true
-minimumReleaseAge: 1440
-minimumReleaseAgeExclude:
-    - 'taglib-wasm@1.5.1'
+packages:
+  - '.'
+onlyBuiltDependencies:
+  - esbuild
 overrides:
-    'xml2js': '0.5.0'
+  'xml2js': '0.5.0'
+  '@nimiplatform/app-shell': 'file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz'
+  '@nimiplatform/app-tools': 'file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz'

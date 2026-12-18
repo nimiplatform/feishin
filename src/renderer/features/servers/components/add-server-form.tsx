@@ -19,6 +19,7 @@ import {
     JellyfinSignInMethodPicker,
 } from '/@/renderer/features/servers/components/jellyfin-sign-in-method-picker';
 import { useJellyfinQuickConnect } from '/@/renderer/features/servers/hooks/use-jellyfin-quick-connect';
+import { useNimiMusicStudioStore } from '/@/renderer/nimi/studio-store';
 import { useAuthStoreActions, useServerList } from '/@/renderer/store';
 import { normalizeServerUrl } from '/@/renderer/utils/normalize-server-url';
 import { Checkbox } from '/@/shared/components/checkbox/checkbox';
@@ -102,7 +103,8 @@ const ALL_SERVERS = Object.keys(SERVER_TYPES).map((serverType) => {
 
 export const AddServerForm = ({ onCancel }: AddServerFormProps) => {
     const { t } = useTranslation();
-    const focusTrapRef = useFocusTrap(true);
+    const studioOpened = useNimiMusicStudioStore((state) => state.opened);
+    const focusTrapRef = useFocusTrap(!studioOpened);
     const [isLoading, setIsLoading] = useState(false);
     const { addServer, setCurrentServer } = useAuthStoreActions();
     const serverList = useServerList();

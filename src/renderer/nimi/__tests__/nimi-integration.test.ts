@@ -1,0 +1,573 @@
+import {
+    NIMI_CONNECTION_REQUIRED_REASON_CODE,
+    type NimiAppScope,
+    type NimiRequireRuntimeResult,
+} from '@nimiplatform/app-shell';
+import type {
+    NimiLocalAppScenarioJobEvent,
+    NimiLocalAppSubscription,
+    NimiLocalAppTextTurnEvent,
+    NimiLocalAppTextTurnInput,
+} from '@nimiplatform/sdk/app';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import {
+    buildCuratorMessages,
+    generatePlaylistArtwork,
+    streamMusicCurator,
+} from '../ai-client';
+import { attachNimiLifecycleListeners } from '../lifecycle-bridge';
+import {
+    abortAllActiveAiRequests,
+    registerActiveAiAbortController,
+    setNimiRuntimeBridgeOverrides,
+} from '../runtime-bridge';
+import {
+    extractTitleFromCuratorOutput,
+    isNotFoundError,
+    loadStudioFromRuntime,
+    mergeStudioCurations,
+    normalizeStudioPayloadForJson,
+    sanitizeServerBookmarks,
+    saveStudioToRuntime,
+    STUDIO_STORAGE_PATH,
+    type StudioCurationItem,
+} from '../studio-storage';
+import { useNimiMusicStudioStore } from '../studio-store';
+
+function createMockSubscription<T>(
+    events: readonly T[],
+    options: { delayMs?: number; onCancel?: () => void } = {},
+): NimiLocalAppSubscription<T> {
+    let cancelled = false;
+    return {
+        cancel: vi.fn(async () => {
+            cancelled = true;
+            options.onCancel?.();
+        }),
+        async *[Symbol.asyncIterator]() {
+            for (const event of events) {
+                if (options.delayMs) {
+                    await new Promise((resolve) => setTimeout(resolve, options.delayMs));
+                }
+                if (cancelled) return;
+                yield event;
+            }
+        },
+    };
+}
+
+function createMockScope(overrides: {
+    artifactsRead?: ReturnType<typeof vi.fn>;
+    readJson?: ReturnType<typeof vi.fn>;
+    scenarioCancel?: ReturnType<typeof vi.fn>;
+    scenarioGet?: ReturnType<typeof vi.fn>;
+    scenarioSubmit?: ReturnType<typeof vi.fn>;
+    scenarioSubscribe?: ReturnType<typeof vi.fn>;
+    signal?: AbortSignal;
+    streamTurn?: ReturnType<typeof vi.fn>;
+    writeJson?: ReturnType<typeof vi.fn>;
+} = {}): NimiAppScope {
+    const controller = new AbortController();
+    return {
+        client: {
+            ai: {
+                artifacts: {
+                    read:
+                        overrides.artifactsRead ??
+                        vi.fn(async () => ({
+                            bytes: new Uint8Array([137, 80, 78, 71]),
+                            mimeType: 'image/png',
+                            sizeBytes: 4,
+                        })),
+                },
+                scenarioJobs: {
+                    cancel: overrides.scenarioCancel ?? vi.fn(async () => ({ job: {} })),
+                    get: overrides.scenarioGet ?? vi.fn(async () => ({ job: {} })),
+                    submit: overrides.scenarioSubmit ?? vi.fn(async () => ({ job: {} })),
+                    subscribe: overrides.scenarioSubscribe ?? vi.fn(),
+                },
+                text: {
+                    streamTurn: overrides.streamTurn ?? vi.fn(),
+                },
+            },
+            storage: {
+                readJson: overrides.readJson ?? vi.fn(),
+                removeJson: vi.fn(),
+                writeJson:
+                    overrides.writeJson ??
+                    vi.fn(async (_path: string, value: unknown) => ({
+                        sizeBytes: JSON.stringify(value).length,
+                        value,
+                    })),
+            },
+        },
+        features: {
+            agentManagement: false,
+            localAgents: false,
+            modelSettings: true,
+        },
+        signal: overrides.signal ?? controller.signal,
+        viewKey: 'view-test-1',
+    } as unknown as NimiAppScope;
+}
+
+afterEach(() => {
+    setNimiRuntimeBridgeOverrides({ getShell: null, requireRuntime: null });
+    abortAllActiveAiRequests('test cleanup');
+    useNimiMusicStudioStore.setState({
+        curations: [],
+        lastRuntimeSyncAt: null,
+        opened: false,
+        runtimeServerBookmarks: [],
+    });
+});
+
+describe('Nimi lifecycle passive startup & revocation safety', () => {
+    it('never triggers requireNimiRuntime on passive listener attachment and preserves state on transient scope null', () => {
+        const requireSpy = vi.fn();
+        setNimiRuntimeBridgeOverrides({ requireRuntime: requireSpy });
+
+        const target = new EventTarget();
+        const abortSpy = vi.fn();
+        const clearCacheSpy = vi.fn();
+
+        const detach = attachNimiLifecycleListeners(target as never, {
+            onAbortAi: abortSpy,
+            onClearRuntimeCache: clearCacheSpy,
+        });
+
+        expect(requireSpy).not.toHaveBeenCalled();
+
+        // Transient disconnect / scope-change(null) must NOT wipe user state or runtime cache.
+        target.dispatchEvent(
+            new CustomEvent('nimi:scope-change', { detail: { scope: null, viewKey: null } }),
+        );
+        target.dispatchEvent(
+            new CustomEvent('nimi:disconnected', { detail: { manual: false, retained: true } }),
+        );
+        expect(abortSpy).not.toHaveBeenCalled();
+        expect(clearCacheSpy).not.toHaveBeenCalled();
+
+        // Genuine revocation aborts active AI and clears runtime-only cache, keeping local curations.
+        const activeController = new AbortController();
+        registerActiveAiAbortController(activeController);
+        useNimiMusicStudioStore.setState({
+            curations: [
+                {
+                    content: '# Midnight Synth\n1. Kavinsky - Nightcall',
+                    createdAt: '2026-12-18T00:00:00.000Z',
+                    id: 'local-1',
+                    mode: 'playlist',
+                    prompt: 'synth drive',
+                    title: 'Midnight Synth',
+                },
+            ],
+            lastRuntimeSyncAt: '2026-12-18T01:00:00.000Z',
+            runtimeServerBookmarks: [
+                { id: 'srv-1', name: 'Home Navidrome', type: 'navidrome', url: 'https://music.local' },
+            ],
+        });
+
+        target.dispatchEvent(new CustomEvent('nimi:revoked', { detail: { reasonCode: 'REVOKED' } }));
+        expect(abortSpy).toHaveBeenCalledTimes(1);
+        expect(clearCacheSpy).toHaveBeenCalledTimes(1);
+
+        // Apply the real store cleanup & verify user curations stay untouched.
+        useNimiMusicStudioStore.getState().clearRuntimeSyncCache();
+        expect(useNimiMusicStudioStore.getState().curations).toHaveLength(1);
+        expect(useNimiMusicStudioStore.getState().lastRuntimeSyncAt).toBeNull();
+        expect(useNimiMusicStudioStore.getState().runtimeServerBookmarks).toEqual([]);
+
+        // Non-retained disconnect also triggers cleanup.
+        target.dispatchEvent(
+            new CustomEvent('nimi:disconnected', { detail: { manual: true, retained: false } }),
+        );
+        expect(abortSpy).toHaveBeenCalledTimes(2);
+        expect(clearCacheSpy).toHaveBeenCalledTimes(2);
+
+        detach();
+    });
+});
+
+describe('AI Music Curator streaming, cancel, and error handling', () => {
+    it('returns connection-required cleanly without throwing when runtime is disconnected', async () => {
+        const blocked: NimiRequireRuntimeResult = {
+            ok: false,
+            prompted: true,
+            reason: 'disconnected',
+            reasonCode: NIMI_CONNECTION_REQUIRED_REASON_CODE,
+            slotId: 'curator',
+        };
+        const requireRuntime = vi.fn(async () => blocked);
+        setNimiRuntimeBridgeOverrides({ requireRuntime });
+
+        const result = await streamMusicCurator({
+            mode: 'playlist',
+            prompt: 'Late-night jazz-hop',
+        });
+
+        expect(requireRuntime).toHaveBeenCalledWith({
+            action: 'ai',
+            feature: 'AI Music Curator',
+            slotId: 'curator',
+        });
+        expect(result).toEqual({
+            reason: 'disconnected',
+            status: 'connection-required',
+        });
+    });
+
+    it('streams text deltas and completes using the declared curator slot', async () => {
+        const events: NimiLocalAppTextTurnEvent[] = [
+            { itemIndex: 0, sequence: '1', text: '# Neon Drive\n', traceId: 'trace-1', type: 'delta' },
+            {
+                itemIndex: 0,
+                sequence: '2',
+                text: '1. Timecop1983 - On the Run',
+                traceId: 'trace-1',
+                type: 'delta',
+            },
+            {
+                finishReason: 'stop',
+                sequence: '3',
+                traceId: 'trace-1',
+                type: 'completed',
+            },
+        ];
+        const streamTurn = vi.fn(async (_input: NimiLocalAppTextTurnInput) =>
+            createMockSubscription(events),
+        );
+        const scope = createMockScope({ streamTurn });
+        setNimiRuntimeBridgeOverrides({
+            requireRuntime: vi.fn(async () => ({ ok: true as const, scope })),
+        });
+
+        const chunks: string[] = [];
+        const result = await streamMusicCurator(
+            {
+                mode: 'playlist',
+                nowPlaying: {
+                    album: 'Night Drive',
+                    artist: 'Timecop1983',
+                    title: 'On the Run',
+                },
+                prompt: 'Night highway synthwave',
+            },
+            {
+                onDelta: (delta) => chunks.push(delta),
+            },
+        );
+
+        expect(streamTurn).toHaveBeenCalledTimes(1);
+        const sentInput = streamTurn.mock.calls[0]?.[0];
+        expect(sentInput?.selection).toEqual({ slotId: 'curator' });
+        expect(sentInput?.messages[1]?.text).toContain('Currently playing in Feishin: "On the Run"');
+        expect(chunks).toEqual(['# Neon Drive\n', '1. Timecop1983 - On the Run']);
+        expect(result).toEqual({
+            finishReason: 'stop',
+            status: 'completed',
+            text: '# Neon Drive\n1. Timecop1983 - On the Run',
+            traceId: 'trace-1',
+        });
+    });
+
+    it('cancels stream and calls stream.cancel() when caller aborts mid-stream', async () => {
+        const cancelSpy = vi.fn();
+        const events: NimiLocalAppTextTurnEvent[] = [
+            { itemIndex: 0, sequence: '1', text: 'First chunk ', traceId: 'trace-2', type: 'delta' },
+            { itemIndex: 0, sequence: '2', text: 'Second chunk', traceId: 'trace-2', type: 'delta' },
+            { finishReason: 'stop', sequence: '3', traceId: 'trace-2', type: 'completed' },
+        ];
+        const subscription = createMockSubscription(events, {
+            delayMs: 25,
+            onCancel: cancelSpy,
+        });
+        const scope = createMockScope({
+            streamTurn: vi.fn(async () => subscription),
+        });
+        setNimiRuntimeBridgeOverrides({
+            requireRuntime: vi.fn(async () => ({ ok: true as const, scope })),
+        });
+
+        const controller = new AbortController();
+        const result = await streamMusicCurator(
+            {
+                mode: 'liner-notes',
+                prompt: 'Explore Kind of Blue',
+                signal: controller.signal,
+            },
+            {
+                onDelta: () => controller.abort('user_cancelled'),
+            },
+        );
+
+        expect(result.status).toBe('cancelled');
+        expect(cancelSpy).toHaveBeenCalled();
+    });
+
+    it('surfaces structured error when model emits a failed turn event', async () => {
+        const events: NimiLocalAppTextTurnEvent[] = [
+            {
+                actionHint: 'Select a valid text model in Nimi Center.',
+                reasonCode: 'MODEL_UNAVAILABLE',
+                sequence: '1',
+                traceId: 'trace-err',
+                type: 'failed',
+            },
+        ];
+        const scope = createMockScope({
+            streamTurn: vi.fn(async () => createMockSubscription(events)),
+        });
+        setNimiRuntimeBridgeOverrides({
+            requireRuntime: vi.fn(async () => ({ ok: true as const, scope })),
+        });
+
+        const result = await streamMusicCurator({
+            mode: 'playlist',
+            prompt: 'Ambient piano',
+        });
+
+        expect(result).toEqual({
+            message: 'MODEL_UNAVAILABLE: Select a valid text model in Nimi Center.',
+            partialText: '',
+            reasonCode: 'MODEL_UNAVAILABLE',
+            status: 'failed',
+        });
+    });
+
+    it('builds mode-specific system prompts for liner-notes vs playlist', () => {
+        const playlistMessages = buildCuratorMessages({ mode: 'playlist', prompt: 'Lo-fi beats' });
+        const linerMessages = buildCuratorMessages({ mode: 'liner-notes', prompt: 'In Rainbows' });
+        expect(playlistMessages[0].text).toContain('Feishin Music Curator');
+        expect(linerMessages[0].text).toContain('Feishin Music Historian');
+    });
+});
+
+describe('Optional AI Playlist Cover Art (artwork slot)', () => {
+    it('submits image-generate job, subscribes, reads artifact fallback, and returns data URL', async () => {
+        const jobEvents: NimiLocalAppScenarioJobEvent[] = [
+            {
+                eventType: 'completed',
+                job: {
+                    artifacts: [
+                        {
+                            artifactId: 'art-123',
+                            artifactRole: 'primary',
+                            bytes: new Uint8Array(),
+                            channels: 0,
+                            durationMs: 0,
+                            height: 1024,
+                            mimeType: 'image/png',
+                            sampleRateHz: 0,
+                            sha256: 'sha256:abc',
+                            sizeBytes: 4,
+                            width: 1024,
+                        },
+                    ],
+                    createdAt: null,
+                    jobId: 'job-1',
+                    progressCurrentStep: 1,
+                    progressPercent: 100,
+                    progressTotalSteps: 1,
+                    reasonCode: '',
+                    reasonDetail: '',
+                    scenarioType: 'image-generate',
+                    status: 'completed',
+                    traceId: 'trace-img',
+                    updatedAt: null,
+                },
+                sequence: '1',
+                timestamp: null,
+                traceId: 'trace-img',
+            },
+        ];
+
+        const scenarioSubmit = vi.fn(async () => ({
+            job: {
+                artifacts: [],
+                createdAt: null,
+                jobId: 'job-1',
+                progressCurrentStep: 0,
+                progressPercent: 0,
+                progressTotalSteps: 1,
+                reasonCode: '',
+                reasonDetail: '',
+                scenarioType: 'image-generate',
+                status: 'queued',
+                traceId: 'trace-img',
+                updatedAt: null,
+            },
+        }));
+        const scenarioSubscribe = vi.fn(async () => createMockSubscription(jobEvents));
+        const artifactsRead = vi.fn(async () => ({
+            bytes: new Uint8Array([137, 80, 78, 71]),
+            mimeType: 'image/png',
+            sizeBytes: 4,
+        }));
+
+        const scope = createMockScope({
+            artifactsRead,
+            scenarioSubmit,
+            scenarioSubscribe,
+        });
+        setNimiRuntimeBridgeOverrides({
+            requireRuntime: vi.fn(async () => ({ ok: true as const, scope })),
+        });
+
+        const result = await generatePlaylistArtwork({ prompt: 'Neon Tokyo rain' });
+        expect(scenarioSubmit).toHaveBeenCalledWith(
+            expect.objectContaining({
+                aspectRatio: '1:1',
+                type: 'image-generate',
+            }),
+            { selection: { slotId: 'artwork' } },
+        );
+        expect(artifactsRead).toHaveBeenCalledWith('art-123');
+        expect(result).toEqual({
+            dataUrl: 'data:image/png;base64,iVBORw==',
+            mimeType: 'image/png',
+            status: 'completed',
+        });
+    });
+});
+
+describe('Runtime managed storage (feishin/v1/studio.json)', () => {
+    it('recognizes real Runtime BridgeError hyphenated not-found without status property', async () => {
+        const bridgeNotFoundError = {
+            code: 'not-found',
+            message: 'not-found',
+            name: 'BridgeError',
+        };
+        expect(isNotFoundError(bridgeNotFoundError)).toBe(true);
+        expect(isNotFoundError({ status: 404 })).toBe(true);
+        expect(isNotFoundError({ code: 'PERMISSION_DENIED', message: 'denied' })).toBe(false);
+
+        const scope = createMockScope({
+            readJson: vi.fn(async () => {
+                throw bridgeNotFoundError;
+            }),
+        });
+        setNimiRuntimeBridgeOverrides({
+            requireRuntime: vi.fn(async () => ({ ok: true as const, scope })),
+        });
+
+        const loaded = await loadStudioFromRuntime();
+        expect(loaded).toEqual({
+            document: null,
+            status: 'not-found',
+        });
+    });
+
+    it('normalizes JSON payload strictly, strips oversized cover art, and omits secrets from server bookmarks', async () => {
+        const writeJson = vi.fn(async (_path: string, value: unknown) => ({
+            sizeBytes: JSON.stringify(value).length,
+            value,
+        }));
+        const scope = createMockScope({ writeJson });
+        setNimiRuntimeBridgeOverrides({
+            requireRuntime: vi.fn(async () => ({ ok: true as const, scope })),
+        });
+
+        const bookmarks = sanitizeServerBookmarks([
+            {
+                credential: 'SECRET_TOKEN',
+                id: 'srv-1',
+                name: 'Navidrome Home',
+                ndCredential: 'ND_JWT_SECRET',
+                password: 'raw-password',
+                type: 'navidrome',
+                url: 'https://music.example.com',
+                username: 'alice',
+            } as never,
+        ]);
+
+        expect(bookmarks).toEqual([
+            {
+                id: 'srv-1',
+                name: 'Navidrome Home',
+                type: 'navidrome',
+                url: 'https://music.example.com',
+            },
+        ]);
+
+        const oversizedCover = `data:image/png;base64,${'A'.repeat(20000)}`;
+        const curations: StudioCurationItem[] = [
+            {
+                content: '# Rainy Focus\n1. Tycho - Awake',
+                coverArtDataUrl: oversizedCover,
+                createdAt: '2026-12-18T08:00:00.000Z',
+                id: 'cur-1',
+                mode: 'playlist',
+                prompt: 'Rainy focus',
+                title: 'Rainy Focus',
+            },
+        ];
+
+        const saved = await saveStudioToRuntime(curations, bookmarks);
+        expect(saved.status).toBe('saved');
+        expect(writeJson).toHaveBeenCalledTimes(1);
+        expect(writeJson.mock.calls[0][0]).toBe(STUDIO_STORAGE_PATH);
+
+        const writtenPayload = writeJson.mock.calls[0][1] as Record<string, unknown>;
+        const writtenCurations = writtenPayload.curations as Array<Record<string, unknown>>;
+        expect('coverArtDataUrl' in writtenCurations[0]).toBe(false);
+        expect(JSON.stringify(writtenPayload)).not.toContain('SECRET_TOKEN');
+        expect(JSON.stringify(writtenPayload)).not.toContain('ND_JWT_SECRET');
+    });
+
+    it('merges remote curations without losing local drafts or local cover art', () => {
+        const local: StudioCurationItem[] = [
+            {
+                content: '# Local Draft',
+                coverArtDataUrl: 'data:image/png;base64,LOCAL',
+                createdAt: '2026-12-18T09:00:00.000Z',
+                id: 'c-1',
+                mode: 'playlist',
+                prompt: 'draft',
+                title: 'Local Draft',
+            },
+            {
+                content: '# Unsynced Local',
+                createdAt: '2026-12-18T08:30:00.000Z',
+                id: 'c-local-only',
+                mode: 'liner-notes',
+                prompt: 'notes',
+                title: 'Unsynced Local',
+            },
+        ];
+        const remote: StudioCurationItem[] = [
+            {
+                content: '# Local Draft',
+                createdAt: '2026-12-18T09:00:00.000Z',
+                id: 'c-1',
+                mode: 'playlist',
+                prompt: 'draft',
+                title: 'Local Draft',
+            },
+            {
+                content: '# Remote Only',
+                createdAt: '2026-12-18T07:00:00.000Z',
+                id: 'c-remote',
+                mode: 'playlist',
+                prompt: 'remote',
+                title: 'Remote Only',
+            },
+        ];
+
+        const merged = mergeStudioCurations(local, remote);
+        expect(merged.map((m) => m.id)).toEqual(['c-1', 'c-local-only', 'c-remote']);
+        expect(merged[0].coverArtDataUrl).toBe('data:image/png;base64,LOCAL');
+        expect(extractTitleFromCuratorOutput('# Deep Sea Echoes\n1. Track', 'fallback')).toBe(
+            'Deep Sea Echoes',
+        );
+        expect(
+            normalizeStudioPayloadForJson({
+                curations: local,
+                schemaVersion: 1,
+                serverBookmarks: [],
+                updatedAt: '2026-12-18T09:00:00.000Z',
+            }),
+        ).toBeTruthy();
+    });
+});

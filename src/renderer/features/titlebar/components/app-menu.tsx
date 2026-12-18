@@ -8,6 +8,7 @@ import styles from './app-menu.module.css';
 import { UpdateAvailableButton } from '/@/renderer/features/settings/components/update-available-button';
 import { openSettingsModal } from '/@/renderer/features/settings/utils/open-settings-modal';
 import { ServerSelector } from '/@/renderer/features/sidebar/components/server-selector';
+import { useNimiMusicStudioStore } from '/@/renderer/nimi/studio-store';
 import { openReleaseNotesModal } from '/@/renderer/release-notes-modal';
 import {
     useAppStore,
@@ -88,6 +89,7 @@ export const AppMenu = () => {
     const settings = useGeneralSettings();
     const currentServer = useCurrentServer();
     const { open: openCommandPalette } = useCommandPalette();
+    const openMusicStudio = useNimiMusicStudioStore((state) => state.open);
 
     const handleBrowserDevTools = () => {
         browser?.devtools();
@@ -157,6 +159,13 @@ export const AppMenu = () => {
             id: 'command-palette',
             label: t('page.appMenu.commandPalette'),
             onClick: openCommandPalette,
+            type: 'item',
+        },
+        {
+            icon: 'related',
+            id: 'ai-music-studio',
+            label: 'AI Music Studio',
+            onClick: openMusicStudio,
             type: 'item',
         },
         {

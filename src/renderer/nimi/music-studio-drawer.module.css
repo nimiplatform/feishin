@@ -1,0 +1,96 @@
+.drawerBody {
+    display: flex;
+    flex-direction: column;
+    height: calc(100vh - 68px);
+    padding-top: var(--theme-spacing-xs);
+}
+
+.presetRow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--theme-spacing-xs);
+}
+
+.presetChip {
+    padding: 4px 10px;
+    font-size: var(--theme-font-size-xs);
+    color: var(--theme-colors-foreground-muted);
+    cursor: pointer;
+    background: var(--theme-colors-surface);
+    border: 1px solid var(--theme-colors-border);
+    border-radius: 999px;
+    transition: border-color 120ms ease, color 120ms ease;
+}
+
+.presetChip:hover {
+    color: var(--theme-colors-foreground);
+    border-color: var(--theme-colors-primary-filled);
+}
+
+.outputBox {
+    min-height: 180px;
+    max-height: 360px;
+    padding: var(--theme-spacing-md);
+    overflow-y: auto;
+    font-size: var(--theme-font-size-sm);
+    line-height: 1.65;
+    color: var(--theme-colors-foreground);
+    white-space: pre-wrap;
+    background: var(--theme-colors-surface);
+    border: 1px solid var(--theme-colors-border);
+    border-radius: var(--theme-radius-md);
+}
+
+.outputPlaceholder {
+    color: var(--theme-colors-foreground-muted);
+}
+
+.artworkSection {
+    padding: var(--theme-spacing-sm) var(--theme-spacing-md);
+    background: var(--theme-colors-surface);
+    border: 1px solid var(--theme-colors-border);
+    border-radius: var(--theme-radius-md);
+}
+
+.artworkPreview {
+    display: block;
+    width: 168px;
+    height: 168px;
+    object-fit: cover;
+    border: 1px solid var(--theme-colors-border);
+    border-radius: var(--theme-radius-md);
+}
+
+.savedCard {
+    padding: var(--theme-spacing-md);
+    background: var(--theme-colors-surface);
+    border: 1px solid var(--theme-colors-border);
+    border-radius: var(--theme-radius-md);
+}
+
+.savedCover {
+    flex-shrink: 0;
+    width: 56px;
+    height: 56px;
+    object-fit: cover;
+    border-radius: var(--theme-radius-sm);
+}
+
+.savedContent {
+    max-height: 160px;
+    margin-top: var(--theme-spacing-xs);
+    overflow-y: auto;
+    font-size: var(--theme-font-size-xs);
+    line-height: 1.55;
+    color: var(--theme-colors-foreground-muted);
+    white-space: pre-wrap;
+}
+
+.bookmarkPill {
+    padding: 3px 8px;
+    font-size: var(--theme-font-size-xs);
+    color: var(--theme-colors-foreground-muted);
+    background: var(--theme-colors-background);
+    border: 1px solid var(--theme-colors-border);
+    border-radius: var(--theme-radius-sm);
+}

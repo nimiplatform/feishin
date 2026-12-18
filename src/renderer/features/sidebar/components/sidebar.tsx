@@ -21,6 +21,7 @@ import {
     SidebarSharedPlaylistList,
     useSidebarPlaylistAddDragMonitor,
 } from '/@/renderer/features/sidebar/components/sidebar-playlist-list';
+import { useNimiMusicStudioStore } from '/@/renderer/nimi/studio-store';
 import {
     useAppStore,
     useAppStoreActions,
@@ -39,6 +40,7 @@ import {
 } from '/@/renderer/store/settings.store';
 import { Accordion } from '/@/shared/components/accordion/accordion';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
+import { Button } from '/@/shared/components/button/button';
 import { Center } from '/@/shared/components/center/center';
 import { Divider } from '/@/shared/components/divider/divider';
 import { Group } from '/@/shared/components/group/group';
@@ -65,6 +67,7 @@ const SidebarPlaylistSection = () => {
 
 export const Sidebar = () => {
     const { t } = useTranslation();
+    const openMusicStudio = useNimiMusicStudioStore((state) => state.open);
 
     const sidebarPlaylistList = useSidebarPlaylistList();
 
@@ -156,6 +159,18 @@ export const Sidebar = () => {
                                     </SidebarItem>
                                 );
                             })}
+                            <Button
+                                data-testid="nimi-music-studio-btn"
+                                fullWidth
+                                justify="flex-start"
+                                leftSection={<Icon icon="related" size="md" />}
+                                mt="xs"
+                                onClick={openMusicStudio}
+                                size="sm"
+                                variant="subtle"
+                            >
+                                AI Music Studio
+                            </Button>
                         </Accordion.Panel>
                     </Accordion.Item>
                     <SidebarCollectionList />

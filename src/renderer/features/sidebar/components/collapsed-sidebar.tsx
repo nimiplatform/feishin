@@ -13,6 +13,7 @@ import { getCollectionTo } from '/@/renderer/features/sidebar/components/sidebar
 import { SidebarIcon } from '/@/renderer/features/sidebar/components/sidebar-icon';
 import { CollapsedSidebarPlaylistList } from '/@/renderer/features/sidebar/components/sidebar-playlist-list';
 import { AppMenu } from '/@/renderer/features/titlebar/components/app-menu';
+import { useNimiMusicStudioStore } from '/@/renderer/nimi/studio-store';
 import { AppRoute } from '/@/renderer/router/routes';
 import {
     SidebarItemType,
@@ -33,6 +34,7 @@ import { Platform } from '/@/shared/types/types';
 
 export const CollapsedSidebar = () => {
     const { t } = useTranslation();
+    const openMusicStudio = useNimiMusicStudioStore((state) => state.open);
     const navigate = useNavigate();
     const collections = useCollections();
     const { windowBarStyle } = useWindowSettings();
@@ -178,6 +180,18 @@ export const CollapsedSidebar = () => {
                     ),
                 )}
                 {sidebarPlaylistList && <CollapsedSidebarPlaylistList />}
+                <CollapsedSidebarItem
+                    activeIcon={null}
+                    component={Flex}
+                    data-testid="nimi-music-studio-btn"
+                    icon={<Icon color="muted" icon="related" size="25" />}
+                    label="AI Studio"
+                    onClick={openMusicStudio}
+                    style={{
+                        cursor: 'pointer',
+                        padding: 'var(--theme-spacing-md) 0',
+                    }}
+                />
             </ScrollArea>
         </motion.div>
     );

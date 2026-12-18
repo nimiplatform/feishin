@@ -30,7 +30,11 @@ import { WebAudio } from '/@/shared/types/types';
 import '/@/shared/styles/global.css';
 import { PlayerProvider } from '/@/renderer/features/player/context/player-context';
 import { AudioPlayers } from '/@/renderer/features/player/components/audio-players';
+import { NimiLifecycleBridge } from '/@/renderer/nimi/lifecycle-bridge';
+import { NimiMusicStudioDrawer } from '/@/renderer/nimi/music-studio-drawer';
 import { ReleaseNotesModal } from '/@/renderer/release-notes-modal';
+
+const isNimiMode = import.meta.env.VITE_NIMI_MODE === '1';
 
 const UpdateAvailableDialog = lazy(() =>
     import('./update-available-dialog').then((module) => ({
@@ -101,12 +105,16 @@ const AppShell = memo(function AppShell() {
                 <PlayerProvider>
                     <AudioPlayers />
                     <AppRouter />
+                    {isNimiMode && <NimiLifecycleBridge />}
+                    {isNimiMode && <NimiMusicStudioDrawer />}
                 </PlayerProvider>
             </WebAudioContext.Provider>
-            <ReleaseNotesModal />
-            <Suspense fallback={null}>
-                <UpdateAvailableDialog />
-            </Suspense>
+            {!isNimiMode && <ReleaseNotesModal />}
+            {!isNimiMode && (
+                <Suspense fallback={null}>
+                    <UpdateAvailableDialog />
+                </Suspense>
+            )}
         </>
     );
 });
@@ -114,7 +122,7 @@ const AppShell = memo(function AppShell() {
 const AppEffects = () => (
     <>
         <SyncSettingsEffect />
-        <UpdateCheckEffect />
+        {!isNimiMode && <UpdateCheckEffect />}
         <CustomCssFileEffect />
         <CssSettingsEffect />
         <GlobalShortcutsEffect />
