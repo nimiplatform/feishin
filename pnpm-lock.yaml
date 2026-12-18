@@ -1761,7 +1761,7 @@ packages:
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3 || 2.0.0-beta.4 || 2.0.0-beta.5 || 2.0.0-beta.6
 
   '@nimiplatform/app-shell@file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz':
-    resolution: {integrity: sha512-IOEhEEjbeT3kwW47SmJtTewtRlJ+cG7HpGn9yTueELhqbEaj2nP5f9ByU6cFhF9a63AP1FDEFqpoqMtPybSTzw==, tarball: file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz}
+    resolution: {integrity: sha512-Xfvx7XuywThva75AvfTDIHuf0/+F0IwE0DiwAy/Ufpq0xQNg/vEer3vE1nUsqlJ7Uw4KkqugiLd4+FGIXSntiw==, tarball: file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz}
     version: 0.26.0
     peerDependencies:
       '@capacitor/app': ^8.0.0
@@ -1776,7 +1776,7 @@ packages:
         optional: true
 
   '@nimiplatform/app-tools@file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz':
-    resolution: {integrity: sha512-dqHk8GQr/9WMxE1oP4nmhhuSt7b8daZprazgjV0iOq1Jh9WpoLBl6Xvd/nqqwubStqakAKB3G6zkWJNs1fIHZw==, tarball: file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz}
+    resolution: {integrity: sha512-0VQVawpfxmet1evzDMHMIo7iJsF1pg6Zxu5Q6ldmBge43rGxfgKNU6mIPW4nobDkIFm8oh2a2nbgsPLaBFBCGw==, tarball: file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz}
     version: 0.17.0
     engines: {node: '>=24.24.0 <25.0.0'}
     hasBin: true
