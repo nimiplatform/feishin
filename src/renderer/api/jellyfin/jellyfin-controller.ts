@@ -7,6 +7,7 @@ import { z } from 'zod';
 
 import { createAuthHeader, jfApiClient } from '/@/renderer/api/jellyfin/jellyfin-api';
 import { useRadioStore } from '/@/renderer/features/radio/store/radio-store';
+import { getProxiedServerUrl, toProxiedMusicServerUrl } from '/@/renderer/nimi/music-proxy-client';
 import { isShuffleEnabled, usePlayerStoreBase } from '/@/renderer/store/player.store';
 import { getServerUrl, normalizeServerUrl } from '/@/renderer/utils/normalize-server-url';
 import { jfNormalize } from '/@/shared/api/jellyfin/jellyfin-normalize';
@@ -82,7 +83,7 @@ const getJellyfinImageRequest = ({
         return null;
     }
 
-    const url = baseUrl || getServerUrl(server);
+    const url = toProxiedMusicServerUrl(baseUrl || getServerUrl(server));
 
     if (!url) {
         return null;
@@ -160,7 +161,7 @@ const uploadItemPrimaryImage = async (
     errorMessage: string,
 ): Promise<boolean> => {
     const server = apiClientProps.server;
-    const serverUrl = getServerUrl(server);
+    const serverUrl = getProxiedServerUrl(server);
 
     if (!serverUrl) {
         throw new Error('Server is required');
@@ -792,8 +793,9 @@ export const JellyfinController: InternalControllerEndpoint = {
     },
     getDownloadUrl: (args) => {
         const { apiClientProps, query } = args;
+        const resolvedBaseUrl = getProxiedServerUrl(apiClientProps.server);
 
-        return `${apiClientProps.server?.url}/items/${query.id}/download?apiKey=${apiClientProps.server?.credential}`;
+        return `${resolvedBaseUrl}/items/${query.id}/download?apiKey=${apiClientProps.server?.credential}`;
     },
     getFavoriteSongs: async (args) => {
         const { apiClientProps, query } = args;
@@ -1595,8 +1597,9 @@ export const JellyfinController: InternalControllerEndpoint = {
         const transcodeSession = (codec: string, rate: number | undefined) =>
             `feishin-${id}-${codec}-${rate ?? 0}-${startTimeTicks}`;
         const deviceId = '';
+        const resolvedBaseUrl = forRenderer ? getServerUrl(server) : getProxiedServerUrl(server);
 
-        let url = `${server?.url}/Items/${id}/Download?apiKey=${server?.credential}&playSessionId=${deviceId}`;
+        let url = `${resolvedBaseUrl}/Items/${id}/Download?apiKey=${server?.credential}&playSessionId=${deviceId}`;
 
         if (transcode && forRenderer) {
             // UPnP/DLNA renderers commonly pick a decoder from the URL's file extension and
@@ -1608,7 +1611,7 @@ export const JellyfinController: InternalControllerEndpoint = {
             if (container?.toLowerCase() !== realFormat) {
                 const cappedRate = clampSampleRate(maxSampleRate, realFormat);
                 url =
-                    `${server?.url}/Audio/${id}/stream.${realFormat}` +
+                    `${resolvedBaseUrl}/Audio/${id}/stream.${realFormat}` +
                     `?audioCodec=${realFormat}&static=false` +
                     `&apiKey=${server?.credential}` +
                     `&playSessionId=${transcodeSession(realFormat, cappedRate)}`;
@@ -1628,7 +1631,7 @@ export const JellyfinController: InternalControllerEndpoint = {
             const realFormat = format || 'mp3';
 
             url =
-                `${server?.url}/audio` +
+                `${resolvedBaseUrl}/audio` +
                 `/${id}/universal` +
                 `?userId=${server?.userId}` +
                 `&deviceId=${deviceId}` +

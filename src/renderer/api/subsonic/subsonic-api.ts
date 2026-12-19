@@ -6,8 +6,8 @@ import { z } from 'zod';
 import i18n from '/@/i18n/i18n';
 import { validateResponse } from '/@/renderer/api/response-validation';
 import { authenticationFailure } from '/@/renderer/api/utils';
+import { getProxiedServerUrl, toProxiedMusicServerUrl } from '/@/renderer/nimi/music-proxy-client';
 import { useAuthStore } from '/@/renderer/store';
-import { getServerUrl } from '/@/renderer/utils/normalize-server-url';
 import { ssType } from '/@/shared/api/subsonic/subsonic-types';
 import { hasFeature } from '/@/shared/api/utils';
 import { toast } from '/@/shared/components/toast/toast';
@@ -507,7 +507,7 @@ export const ssApiClient = (args: {
             const { params, path: api } = parsePath(path);
 
             if (server) {
-                const serverUrl = getServerUrl(server, forceRemoteUrl);
+                const serverUrl = getProxiedServerUrl(server, forceRemoteUrl);
                 baseUrl = serverUrl ? `${serverUrl}/rest` : undefined;
                 const token = server.credential;
                 const params = token.split(/&?\w=/gm);
@@ -520,7 +520,7 @@ export const ssApiClient = (args: {
                     authParams.p = decodeURIComponent(params[2]);
                 }
             } else {
-                baseUrl = url;
+                baseUrl = toProxiedMusicServerUrl(url);
             }
 
             const request: AxiosRequestConfig = {

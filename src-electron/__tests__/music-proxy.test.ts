@@ -1,0 +1,255 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import {
+    encodeMusicServerProxyBaseUrl,
+    handleMusicProxyRequest,
+    MusicServerOriginAllowlist,
+    parseMusicProxyRequestUrl,
+    validateMusicServerOrigin,
+} from '../music-proxy';
+
+describe('Feishin bounded music server proxy', () => {
+    const cleanups: Array<() => Promise<void>> = [];
+
+    afterEach(async () => {
+        while (cleanups.length > 0) {
+            const fn = cleanups.pop();
+            if (fn) {
+                await fn();
+            }
+        }
+    });
+
+    it('accepts valid http/https server URLs and rejects file:, cloud metadata, credentials, and control chars', () => {
+        expect(validateMusicServerOrigin('http://127.0.0.1:4533/rest')).toBe(
+            'http://127.0.0.1:4533',
+        );
+        expect(validateMusicServerOrigin('http://192.168.1.42:8096/jellyfin/')).toBe(
+            'http://192.168.1.42:8096',
+        );
+        expect(validateMusicServerOrigin('https://music.example.com:8443')).toBe(
+            'https://music.example.com:8443',
+        );
+        expect(validateMusicServerOrigin('http://[::1]:4533')).toBe('http://[::1]:4533');
+
+        expect(() => validateMusicServerOrigin('file:///C:/Windows/win.ini')).toThrow();
+        expect(() => validateMusicServerOrigin('ftp://127.0.0.1:21')).toThrow();
+        expect(() => validateMusicServerOrigin('http://169.254.169.254/latest/meta-data')).toThrow(
+            /blocked/i,
+        );
+        expect(() => validateMusicServerOrigin('http://[fd00:ec2::254]/latest')).toThrow(
+            /blocked/i,
+        );
+        expect(() =>
+            validateMusicServerOrigin('http://metadata.google.internal/computeMetadata/v1/'),
+        ).toThrow(/blocked/i);
+        expect(() => validateMusicServerOrigin('http://admin:secret@127.0.0.1:4533')).toThrow(
+            /credentials/i,
+        );
+        expect(() => validateMusicServerOrigin('http://127.0.0.1:4533/\u0000evil')).toThrow();
+        expect(() => validateMusicServerOrigin('https://feishin.invalid/')).toThrow(/blocked/i);
+    });
+
+    it('round-trips encoded proxy URLs including subpaths and IPv6 loopback', () => {
+        const encoded = encodeMusicServerProxyBaseUrl(
+            'http://127.0.0.1:4533/rest/',
+            'https://feishin.invalid',
+        );
+        expect(encoded).toBe('https://feishin.invalid/_music_proxy/http/127.0.0.1:4533/rest');
+        expect(encodeMusicServerProxyBaseUrl(encoded, 'https://feishin.invalid')).toBe(encoded);
+
+        const parsed = parseMusicProxyRequestUrl(
+            new URL(`${encoded}/stream.view?id=track-1&v=1.13.0`),
+        );
+        expect(parsed.targetOrigin).toBe('http://127.0.0.1:4533');
+        expect(parsed.targetUrl.href).toBe(
+            'http://127.0.0.1:4533/rest/stream.view?id=track-1&v=1.13.0',
+        );
+
+        const ipv6Encoded = encodeMusicServerProxyBaseUrl(
+            'http://[::1]:4533',
+            'https://feishin.invalid',
+        );
+        const ipv6Parsed = parseMusicProxyRequestUrl(new URL(`${ipv6Encoded}/api/album?_end=15`));
+        expect(ipv6Parsed.targetOrigin).toBe('http://[::1]:4533');
+        expect(ipv6Parsed.targetUrl.href).toBe('http://[::1]:4533/api/album?_end=15');
+    });
+
+    it('persists allowlisted origins and blocks unconfigured or cross-site proxy requests', async () => {
+        const tempDir = await mkdtemp(path.join(os.tmpdir(), 'feishin-proxy-test-'));
+        cleanups.push(() => rm(tempDir, { force: true, recursive: true }));
+
+        const allowlistFile = path.join(tempDir, 'allowlist.json');
+        const allowlist = new MusicServerOriginAllowlist(allowlistFile);
+        await allowlist.allowOrigin('http://127.0.0.1:4533');
+
+        const reloaded = new MusicServerOriginAllowlist(allowlistFile);
+        await reloaded.load();
+        expect(reloaded.isAllowed('http://127.0.0.1:4533')).toBe(true);
+        expect(reloaded.isAllowed('http://127.0.0.1:9999')).toBe(false);
+
+        const unconfiguredRes = await handleMusicProxyRequest(
+            new Request('https://feishin.invalid/_music_proxy/http/127.0.0.1:9999/rest/ping.view'),
+            {
+                allowlist: reloaded,
+                rendererOrigin: 'https://feishin.invalid',
+            },
+        );
+        expect(unconfiguredRes.status).toBe(403);
+
+        const crossSiteRes = await handleMusicProxyRequest(
+            new Request('https://feishin.invalid/_music_proxy/http/127.0.0.1:4533/rest/ping.view', {
+                headers: {
+                    origin: 'https://evil.example',
+                    'sec-fetch-site': 'cross-site',
+                },
+            }),
+            {
+                allowlist: reloaded,
+                rendererOrigin: 'https://feishin.invalid',
+            },
+        );
+        expect(crossSiteRes.status).toBe(403);
+    });
+
+    it('forwards POST /auth/login JSON and 206 Partial Content byte-range audio streams cleanly', async () => {
+        const audioPayload = Buffer.from('ID3-FAKE-MP3-AUDIO-STREAM-0123456789ABCDEF', 'utf8');
+
+        const server = http.createServer((req, res) => {
+            if (req.method === 'POST' && req.url === '/auth/login') {
+                const chunks: Buffer[] = [];
+                req.on('data', (chunk: Buffer) => chunks.push(chunk));
+                req.on('end', () => {
+                    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+                        username?: string;
+                    };
+                    res.writeHead(200, {
+                        'Content-Type': 'application/json',
+                        'Set-Cookie': 'nd_cookie=should_be_stripped',
+                        'X-Total-Count': '42',
+                    });
+                    res.end(
+                        JSON.stringify({
+                            id: 'u1',
+                            isAdmin: true,
+                            subsonicSalt: 'salt123',
+                            subsonicToken: 'tok123',
+                            token: 'jwt-token',
+                            username: body.username,
+                        }),
+                    );
+                });
+                return;
+            }
+
+            if (req.method === 'GET' && req.url?.startsWith('/rest/stream.view')) {
+                const rangeHeader = req.headers.range;
+                const match = rangeHeader?.match(/^bytes=(\d+)-(\d*)$/u);
+                if (match) {
+                    const start = Number(match[1]);
+                    const end = match[2] ? Number(match[2]) : audioPayload.length - 1;
+                    const slice = audioPayload.subarray(start, end + 1);
+                    res.writeHead(206, {
+                        'Accept-Ranges': 'bytes',
+                        'Content-Length': String(slice.length),
+                        'Content-Range': `bytes ${start}-${end}/${audioPayload.length}`,
+                        'Content-Type': 'audio/mpeg',
+                    });
+                    res.end(slice);
+                    return;
+                }
+                res.writeHead(200, {
+                    'Accept-Ranges': 'bytes',
+                    'Content-Length': String(audioPayload.length),
+                    'Content-Type': 'audio/mpeg',
+                });
+                res.end(audioPayload);
+                return;
+            }
+
+            if (req.method === 'GET' && req.url === '/redirect-to-metadata') {
+                res.writeHead(302, {
+                    Location: 'http://169.254.169.254/latest/meta-data/',
+                });
+                res.end();
+                return;
+            }
+
+            res.writeHead(404);
+            res.end();
+        });
+
+        await new Promise<void>((resolve) => {
+            server.listen(0, '127.0.0.1', () => resolve());
+        });
+        cleanups.push(
+            () =>
+                new Promise<void>((resolve) => {
+                    server.close(() => resolve());
+                }),
+        );
+
+        const addr = server.address();
+        const port = typeof addr === 'object' && addr ? addr.port : 0;
+        const upstreamOrigin = `http://127.0.0.1:${port}`;
+        const allowlist = new MusicServerOriginAllowlist(null, [upstreamOrigin]);
+        const proxyBase = encodeMusicServerProxyBaseUrl(upstreamOrigin, 'https://feishin.invalid');
+
+        // 1. Verify POST /auth/login (no CORS preflight failure, strips Set-Cookie, preserves X-Total-Count)
+        const loginRes = await handleMusicProxyRequest(
+            new Request(`${proxyBase}/auth/login`, {
+                body: JSON.stringify({ password: 'secret', username: 'nimiadmin' }),
+                headers: {
+                    'content-type': 'application/json',
+                    origin: 'https://feishin.invalid',
+                },
+                method: 'POST',
+            }),
+            {
+                allowlist,
+                rendererOrigin: 'https://feishin.invalid',
+            },
+        );
+        expect(loginRes.status).toBe(200);
+        expect(loginRes.headers.get('set-cookie')).toBeNull();
+        expect(loginRes.headers.get('x-total-count')).toBe('42');
+        const loginBody = (await loginRes.json()) as { token: string; username: string };
+        expect(loginBody.username).toBe('nimiadmin');
+        expect(loginBody.token).toBe('jwt-token');
+
+        // 2. Verify Range 206 Partial Content audio streaming
+        const rangeRes = await handleMusicProxyRequest(
+            new Request(`${proxyBase}/rest/stream.view?id=song-1`, {
+                headers: {
+                    range: 'bytes=4-15',
+                },
+                method: 'GET',
+            }),
+            {
+                allowlist,
+                rendererOrigin: 'https://feishin.invalid',
+            },
+        );
+        expect(rangeRes.status).toBe(206);
+        expect(rangeRes.headers.get('accept-ranges')).toBe('bytes');
+        expect(rangeRes.headers.get('content-range')).toBe(`bytes 4-15/${audioPayload.length}`);
+        expect(rangeRes.headers.get('content-length')).toBe('12');
+        expect(rangeRes.headers.get('content-type')).toBe('audio/mpeg');
+        const rangedBytes = Buffer.from(await rangeRes.arrayBuffer());
+        expect(rangedBytes.equals(audioPayload.subarray(4, 16))).toBe(true);
+
+        // 3. Verify SSRF redirect to cloud metadata is rejected
+        const redirectRes = await handleMusicProxyRequest(
+            new Request(`${proxyBase}/redirect-to-metadata`),
+            {
+                allowlist,
+                rendererOrigin: 'https://feishin.invalid',
+            },
+        );
+        expect(redirectRes.status).toBe(403);
+    });
+});

@@ -1,9 +1,12 @@
 node_modules
 dist
 dist-web
+dist-electron
+dist-electron-package
 out
 **/.vite/
 *.nimiapp
+.local/
 .nimi/local/
 .DS_Store
 .eslintcache

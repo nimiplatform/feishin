@@ -1,8 +1,12 @@
 import type { NimiShellElement } from '@nimiplatform/app-shell';
+
 import { useEffect } from 'react';
 
+import { syncConfiguredMusicServerOrigins } from './music-proxy-client';
 import { abortAllActiveAiRequests, resolveNimiShell } from './runtime-bridge';
 import { useNimiMusicStudioStore } from './studio-store';
+
+import { useServerList } from '/@/renderer/store/auth.store';
 
 export interface NimiLifecycleCallbacks {
     readonly onAbortAi: (reason: string) => void;
@@ -46,6 +50,11 @@ export function attachNimiLifecycleListeners(
 
 export const NimiLifecycleBridge = () => {
     const clearRuntimeSyncCache = useNimiMusicStudioStore((state) => state.clearRuntimeSyncCache);
+    const serverList = useServerList();
+
+    useEffect(() => {
+        void syncConfiguredMusicServerOrigins(Object.values(serverList)).catch(() => undefined);
+    }, [serverList]);
 
     useEffect(() => {
         const shell = resolveNimiShell();

@@ -6,7 +6,19 @@ import eslintPluginReactHooks from 'eslint-plugin-react-hooks';
 import eslintPluginReactRefresh from 'eslint-plugin-react-refresh';
 
 export default tseslint.config(
-    { ignores: ['**/node_modules', '**/dist', '**/out', 'commitlint.config.mjs'] },
+    {
+        ignores: [
+            '**/node_modules',
+            '**/dist',
+            '**/dist-web',
+            '**/dist-electron',
+            '**/dist-electron-package',
+            '**/out',
+            '**/.nimi',
+            '**/.local',
+            'commitlint.config.mjs',
+        ],
+    },
     tseslint.configs.recommended,
     perfectionist.configs['recommended-natural'],
     eslintPluginReact.configs.flat.recommended,

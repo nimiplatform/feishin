@@ -1,29 +1,41 @@
 # Feishin
 
-Feishin is a modern music player for self-hosted **Navidrome**, **Jellyfin**, and **OpenSubsonic** libraries, enhanced with an **AI Music Studio** for curating mood playlists, writing album liner notes, and designing custom playlist cover artwork.
+Feishin is a modern desktop music player for self-hosted **Navidrome**, **Jellyfin**, and **OpenSubsonic** libraries, enhanced with an **AI Music Studio** for curating mood playlists, writing album liner notes, generating custom square cover artwork, and collaborating with a local Navidrome app through Nimi Integrations.
 
 ## First steps
 
-1. **Try AI Music Studio right away** - Open **AI Music Studio** from the welcome screen, sidebar, or app menu to curate a themed tracklist, explore album liner notes, or generate playlist cover artwork even before adding a music server.
-2. **Connect your music server** - Add a Navidrome, Jellyfin, or OpenSubsonic server URL and account credentials to browse albums, artists, playlists, synced lyrics, and stream audio with Web Audio playback.
+1. **Connect your local, LAN, or remote music server** - Add any `http://` or `https://` Navidrome, OpenSubsonic, or Jellyfin server URL (such as `http://127.0.0.1:4533` or `http://192.168.x.x:4533`) and sign in with your music server account to browse albums, artists, playlists, synced lyrics, and stream audio with Web Audio playback.
+2. **Explore AI Music Studio on demand** - Open **AI Music Studio** from the welcome screen, sidebar, or app menu to curate themed tracklists, generate album liner notes, create playlist cover art, or discover and save playlists to your local Nimi **Navidrome** app.
 
-## Configuration and sign-in
+## Two ways Feishin works with Navidrome
 
-- **Music server playback** requires your own reachable Navidrome, Jellyfin, or OpenSubsonic server. Server connections happen directly from the player to the server URL you configure.
-- **AI Music Studio** uses your connected Nimi Runtime when you trigger a generation:
-  - **Music Curator & Liner Notes (`curator`)**: required text model slot for playlist curation, track rationale, and liner notes.
-  - **Playlist Cover Art (`artwork`)**: optional image model slot for generating custom square playlist covers.
+Feishin separates direct music streaming from Nimi cross-app library actions:
 
-## Data handling and storage
+1. **Direct Music Server Streaming (Navidrome / OpenSubsonic / Jellyfin HTTP & HTTPS)**:
+   - Configured in Feishin's **Add Server** dialog using your music server URL and server username/password.
+   - Installed native desktop builds route traffic only to your explicitly configured `http://` and `https://` server origins with full byte-range (`206 Partial Content`) audio streaming, cover art loading, and Web Audio playback - no Nimi PC connection required.
+2. **Nimi Integration (`io.github.nimiplatform.navidrome.library.v1`)**:
+   - Available inside **AI Music Studio -> Local Navidrome (Nimi Integration)** and governed by permissions in **Nimi Home -> Integrations**.
+   - Click **Check Local Navidrome via Nimi** to discover a running local Navidrome instance (`library.server_info` and `library.list_playlists`) and copy its loopback URL in one click, search scanned local tracks (`library.search`), or click **Save Playlist via Nimi Integration** to write an AI-curated playlist directly into Navidrome (`library.create_playlist`).
 
-- Your music server list, playback preferences, and local AI Music Studio curations are stored locally in browser storage (`localStorage` and IndexedDB for cached lyrics).
-- When you choose to save or load your AI Music Studio collection with Nimi Runtime storage, only your saved curations, liner notes, and optional non-secret server bookmarks (server name, type, and URL - never passwords or session tokens) are written to `feishin/v1/studio.json`.
+## AI models and permissions
+
+- **Music server playback** requires only a reachable Navidrome, Jellyfin, or OpenSubsonic server.
+- **AI Music Studio** requests your Nimi Runtime connection on demand when you trigger an AI or Integration action:
+  - **Music Curator & Liner Notes (`curator`)**: required text model slot (`text.generate`) for playlist curation, track rationale, and liner notes.
+  - **Playlist Cover Art (`artwork`)**: optional image model slot (`image.generate`) for custom square playlist covers.
+  - **Navidrome Integration (`integration.consume`)**: mediated by Nimi Home Integrations when interacting with `io.github.nimiplatform.navidrome.library.v1`.
+
+## Data handling, storage, and account isolation
+
+- Under `app-owned-os-storage`, your configured music server list, playback preferences, cached lyrics (`localStorage` and IndexedDB), local AI Music Studio drafts, and the authorized music-server origin allowlist (`feishin-music-proxy-allowlist.json`) are stored inside Electron `userData` for **this PC's local OS user and Nimi host installation profile** - they are **not** isolated per Nimi account.
+- Signing out of or switching a Nimi account resets the renderer's active Nimi AI / Integration session and clears in-memory Nimi sync state, while your machine-local music server connections and player settings remain on this PC.
+- When you explicitly click **Save to Storage** or **Load from Storage** in AI Music Studio, only your saved curations, liner notes, and non-secret server bookmarks (server name, type, and URL - never passwords or session tokens) are synced to Nimi Runtime storage (`feishin/v1/studio.json`) under your connected Nimi account.
 - Upstream analytics scripts and automatic GitHub update checks are disabled in this Nimi build.
 
 ## Limitations
 
-- Audio streaming uses the built-in Web / Web Audio and Jukebox players. Native desktop-only integrations such as local MPV binaries, OS media tray controls, and Discord Rich Presence are not included in the managed-web and web editions.
-- Self-hosted servers accessed over HTTPS require valid CORS and TLS configuration when opened from a web browser.
+- Audio playback uses the built-in Web / Web Audio and Jukebox engines; external local MPV binaries and Discord Rich Presence are not bundled.
 
 ## Help and source
 

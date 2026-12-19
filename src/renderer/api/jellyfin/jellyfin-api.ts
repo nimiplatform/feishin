@@ -9,8 +9,8 @@ import packageJson from '../../../../package.json';
 import i18n from '/@/i18n/i18n';
 import { validateResponse } from '/@/renderer/api/response-validation';
 import { authenticationFailure } from '/@/renderer/api/utils';
+import { getProxiedServerUrl, toProxiedMusicServerUrl } from '/@/renderer/nimi/music-proxy-client';
 import { useAuthStore } from '/@/renderer/store';
-import { getServerUrl } from '/@/renderer/utils/normalize-server-url';
 import { jfType } from '/@/shared/api/jellyfin/jellyfin-types';
 import { getClientType } from '/@/shared/api/utils';
 import { ServerListItemWithCredential } from '/@/shared/types/domain-types';
@@ -516,11 +516,11 @@ export const jfApiClient = (args: {
             const { params, path: api } = parsePath(path);
 
             if (server) {
-                const serverUrl = getServerUrl(server, forceRemoteUrl);
+                const serverUrl = getProxiedServerUrl(server, forceRemoteUrl);
                 baseUrl = serverUrl;
                 token = server?.credential;
             } else {
-                baseUrl = url;
+                baseUrl = toProxiedMusicServerUrl(url);
             }
 
             try {

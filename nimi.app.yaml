@@ -1,23 +1,22 @@
 schema_version: 2
-app_id: io.github.nimiplatform.feishin
-profile: standalone
 manifest_role: submitted-input
+profile: standalone
+app_id: io.github.nimiplatform.feishin
+public_slug: feishin
 carriers:
-  - managed-web
-  - web
+  - native
+surface_tone: auto
+access_mode: guest-preview
 locales:
   en:
     display_name: Feishin
-    summary: Modern self-hosted music player for Navidrome, Jellyfin, and OpenSubsonic with an AI Music Curator and cover art studio.
+    summary: Modern self-hosted music player for local and LAN Navidrome, Jellyfin, and OpenSubsonic servers with an AI Music Studio and Nimi Integration support.
   zh:
     display_name: Feishin 音乐播放器
-    summary: 支持 Navidrome、Jellyfin 与 OpenSubsonic 的现代自托管音乐客户端，内置 AI 歌单策展、唱片导赏与封面创作工作室。
-surface_tone: auto
-access_mode: guest-preview
-public_slug: feishin
-routing_mode: spa
+    summary: 支持本地与局域网 Navidrome、Jellyfin 及 OpenSubsonic 服务器的现代音乐播放器，内置 AI 音乐工作室与 Nimi 跨应用集成。
 app_access:
   - runtime.consume
+  - integration.consume
 ai_slots:
   - slot_id: curator
     capability_contract: text.generate
@@ -29,30 +28,34 @@ ai_slots:
     label: Playlist Cover Art
     description: Optional image generator for custom square playlist cover artwork.
     required: false
-remote_access:
-  mode: direct
 storage_policy:
-  kind: nimi-mediated-default
-build:
-  output_dir: dist/renderer
-  build_command: pnpm run build
-  test_command: pnpm run test:app
-  targets:
-    desktop-universal:
-      payload_path: dist/renderer
-      runtime_entry: payload/index.html
-      build_command: pnpm run build
-    web:
-      payload_path: dist-web
-      runtime_entry: payload/index.html
-      build_command: pnpm run build:web
+  kind: app-owned-os-storage
+  os_storage_disclosure:
+    - path_pattern: Electron userData in the local OS user / Nimi host installation profile (Chromium Local Storage and IndexedDB)
+      purpose: Machine-local music server connections, playback preferences, cached synced lyrics, and local AI Music Studio drafts (not isolated per Nimi account)
+      expected_size_band: A few MB to tens of MB depending on cached lyrics and local curations
+    - path_pattern: Electron userData in the local OS user / Nimi host installation profile (feishin-music-proxy-allowlist.json)
+      purpose: Machine-local allowlist of user-configured HTTP/HTTPS music server origins permitted through Feishin's local music proxy
+      expected_size_band: Less than 64 KiB
 local_development:
   electron:
     renderer_origin: http://127.0.0.1:4422
-  web:
-    command: pnpm run dev:web
-    local_port: 4422
+    host_source_directory: src-electron
+build:
+  output_dir: dist/renderer
+  build_command: pnpm run build:electron:production
+  test_command: pnpm run test:app
+  targets:
+    windows-x86_64:
+      payload_path: dist-electron-package/feishin-nimi-shell-win32-x64
+      runtime_entry: payload/feishin-nimi-shell.exe
+      build_command: pnpm run build:electron:production
+    macos-aarch64:
+      payload_path: dist-electron-package/feishin-nimi-shell-darwin-arm64
+      runtime_entry: payload/feishin-nimi-shell.app/Contents/MacOS/feishin-nimi-shell
+      build_command: pnpm run build:electron:production
 metadata:
   icon: assets/icon.png
+  author: Jeff Vli and Feishin contributors; Nimi adaptation contributors
   homepage_url: https://github.com/nimiplatform/feishin
   support_url: https://github.com/nimiplatform/feishin/issues

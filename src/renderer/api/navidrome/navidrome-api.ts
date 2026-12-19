@@ -8,9 +8,9 @@ import qs from 'qs';
 import i18n from '/@/i18n/i18n';
 import { validateResponse } from '/@/renderer/api/response-validation';
 import { authenticationFailure } from '/@/renderer/api/utils';
+import { getProxiedServerUrl, toProxiedMusicServerUrl } from '/@/renderer/nimi/music-proxy-client';
 import { useAuthStore } from '/@/renderer/store';
 import { logger } from '/@/renderer/utils/logger';
-import { getServerUrl } from '/@/renderer/utils/normalize-server-url';
 import { ndType } from '/@/shared/api/navidrome/navidrome-types';
 import { resultWithHeaders } from '/@/shared/api/utils';
 import { toast } from '/@/shared/components/toast/toast';
@@ -400,7 +400,9 @@ axiosClient.interceptors.response.use(
                         shouldDelay = true;
 
                         // Do not use axiosClient. Instead, manually make a post
-                        const res = await axios.post(`${currentServer.url}/auth/login`, {
+                        const reauthBaseUrl =
+                            getProxiedServerUrl(currentServer) ?? currentServer.url;
+                        const res = await axios.post(`${reauthBaseUrl}/auth/login`, {
                             password,
                             username: currentServer.username,
                         });
@@ -488,11 +490,11 @@ export const ndApiClient = (args: {
             const { params, path: api } = parsePath(path);
 
             if (server) {
-                const serverUrl = getServerUrl(server, forceRemoteUrl);
+                const serverUrl = getProxiedServerUrl(server, forceRemoteUrl);
                 baseUrl = serverUrl ? `${serverUrl}/api` : undefined;
                 token = server?.ndCredential;
             } else {
-                baseUrl = url;
+                baseUrl = toProxiedMusicServerUrl(url);
             }
 
             try {

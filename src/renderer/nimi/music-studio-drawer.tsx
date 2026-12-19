@@ -8,13 +8,20 @@ import {
     streamMusicCurator,
 } from './ai-client';
 import styles from './music-studio-drawer.module.css';
-import { useNimiMusicStudioStore } from './studio-store';
+import {
+    checkLocalNavidromeViaNimi,
+    type NavidromeIntegrationServerInfo,
+    type NavidromeIntegrationSongItem,
+    savePlaylistToNavidromeViaNimi,
+    searchLocalNavidromeViaNimi,
+} from './navidrome-integration';
 import {
     extractTitleFromCuratorOutput,
     loadStudioFromRuntime,
     sanitizeServerBookmarks,
     saveStudioToRuntime,
 } from './studio-storage';
+import { useNimiMusicStudioStore } from './studio-store';
 
 import { usePlayerSong, useServerList } from '/@/renderer/store';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
@@ -75,7 +82,7 @@ export const NimiMusicStudioDrawer = () => {
     const currentSong = usePlayerSong();
     const serverList = useServerList();
 
-    const [activeTab, setActiveTab] = useState<string | null>('curator');
+    const [activeTab, setActiveTab] = useState<null | string>('curator');
     const [mode, setMode] = useState<CuratorMode>('playlist');
     const [prompt, setPrompt] = useState('');
     const [output, setOutput] = useState('');
@@ -86,6 +93,22 @@ export const NimiMusicStudioDrawer = () => {
     const [artworkUrl, setArtworkUrl] = useState<null | string>(null);
     const [isGeneratingArtwork, setIsGeneratingArtwork] = useState(false);
     const [artworkError, setArtworkError] = useState<null | string>(null);
+
+    const [isCheckingNavidrome, setIsCheckingNavidrome] = useState(false);
+    const [navidromeInfo, setNavidromeInfo] = useState<NavidromeIntegrationServerInfo | null>(null);
+    const [navidromeAuthNotice, setNavidromeAuthNotice] = useState(false);
+    const [navidromeStatusError, setNavidromeStatusError] = useState<null | string>(null);
+    const [navidromeSearchQuery, setNavidromeSearchQuery] = useState('');
+    const [isSearchingNavidrome, setIsSearchingNavidrome] = useState(false);
+    const [navidromeSearchResults, setNavidromeSearchResults] = useState<
+        readonly NavidromeIntegrationSongItem[]
+    >([]);
+    const [selectedNavidromeSongIds, setSelectedNavidromeSongIds] = useState<string[]>([]);
+    const [integrationPlaylistName, setIntegrationPlaylistName] = useState('');
+    const [isSavingIntegrationPlaylist, setIsSavingIntegrationPlaylist] = useState(false);
+    const [lastCreatedIntegrationPlaylist, setLastCreatedIntegrationPlaylist] = useState<
+        null | string
+    >(null);
 
     const [isSyncingSave, setIsSyncingSave] = useState(false);
     const [isSyncingLoad, setIsSyncingLoad] = useState(false);
@@ -101,7 +124,9 @@ export const NimiMusicStudioDrawer = () => {
     }, []);
 
     const nowPlayingContext: NowPlayingContext | null = useMemo(() => {
-        if (!currentSong?.name) return null;
+        if (!currentSong?.name) {
+            return null;
+        }
         return {
             album: currentSong.album ?? undefined,
             artist: currentSong.artistName || undefined,
@@ -112,7 +137,9 @@ export const NimiMusicStudioDrawer = () => {
     }, [currentSong]);
 
     const handleUseNowPlaying = useCallback(() => {
-        if (!nowPlayingContext) return;
+        if (!nowPlayingContext) {
+            return;
+        }
         const artistPart = nowPlayingContext.artist ? ` by ${nowPlayingContext.artist}` : '';
         const albumPart = nowPlayingContext.album ? ` from "${nowPlayingContext.album}"` : '';
         if (mode === 'liner-notes') {
@@ -128,7 +155,9 @@ export const NimiMusicStudioDrawer = () => {
 
     const handleGenerateCurator = useCallback(async () => {
         const trimmed = prompt.trim();
-        if (!trimmed || isStreaming) return;
+        if (!trimmed || isStreaming) {
+            return;
+        }
 
         curatorAbortRef.current?.abort('superseded');
         const controller = new AbortController();
@@ -159,6 +188,9 @@ export const NimiMusicStudioDrawer = () => {
 
         if (result.status === 'completed') {
             setOutput(result.text);
+            if (mode === 'playlist') {
+                setIntegrationPlaylistName(extractTitleFromCuratorOutput(result.text, trimmed));
+            }
         } else if (result.status === 'failed') {
             setErrorMessage(result.message);
         }
@@ -170,7 +202,9 @@ export const NimiMusicStudioDrawer = () => {
     }, []);
 
     const handleGenerateArtwork = useCallback(async () => {
-        if (isGeneratingArtwork) return;
+        if (isGeneratingArtwork) {
+            return;
+        }
         const derivedPrompt =
             artworkPrompt.trim() ||
             (output ? extractTitleFromCuratorOutput(output, prompt) : prompt.trim());
@@ -205,7 +239,9 @@ export const NimiMusicStudioDrawer = () => {
 
     const handleSaveCuration = useCallback(() => {
         const trimmedOutput = output.trim();
-        if (!trimmedOutput) return;
+        if (!trimmedOutput) {
+            return;
+        }
 
         const title = extractTitleFromCuratorOutput(trimmedOutput, prompt);
         saveCuration({
@@ -222,17 +258,113 @@ export const NimiMusicStudioDrawer = () => {
         });
     }, [artworkUrl, mode, output, prompt, saveCuration]);
 
-    const handleCopyText = useCallback(async (text: string) => {
-        try {
-            await navigator.clipboard.writeText(text);
-            toast.success({ message: 'Copied to clipboard.' });
-        } catch {
-            toast.error({ message: 'Clipboard copy is unavailable.' });
+    const handleCopyText = useCallback(
+        async (text: string, successLabel = 'Copied to clipboard.') => {
+            try {
+                await navigator.clipboard.writeText(text);
+                toast.success({ message: successLabel });
+            } catch {
+                toast.error({ message: 'Clipboard copy is unavailable.' });
+            }
+        },
+        [],
+    );
+
+    const handleCheckLocalNavidrome = useCallback(async () => {
+        if (isCheckingNavidrome) {
+            return;
         }
+        setIsCheckingNavidrome(true);
+        setNavidromeStatusError(null);
+
+        const result = await checkLocalNavidromeViaNimi();
+        setIsCheckingNavidrome(false);
+
+        if (result.status === 'ready') {
+            setNavidromeInfo(result.serverInfo);
+            setNavidromeAuthNotice(result.playlistAuthRequired);
+        } else if (result.status === 'unavailable' || result.status === 'error') {
+            setNavidromeStatusError(result.message);
+        }
+    }, [isCheckingNavidrome]);
+
+    const handleSearchLocalNavidrome = useCallback(async () => {
+        if (isSearchingNavidrome) {
+            return;
+        }
+        setIsSearchingNavidrome(true);
+        setNavidromeStatusError(null);
+
+        const result = await searchLocalNavidromeViaNimi(navidromeSearchQuery);
+        setIsSearchingNavidrome(false);
+
+        if (result.status === 'completed') {
+            setNavidromeSearchResults(result.songs);
+            setSelectedNavidromeSongIds((prev) => {
+                if (prev.length > 0) {
+                    return prev;
+                }
+                return result.songs.slice(0, 10).map((song) => song.id);
+            });
+        } else if (result.status === 'unavailable' || result.status === 'error') {
+            setNavidromeStatusError(result.message);
+        }
+    }, [isSearchingNavidrome, navidromeSearchQuery]);
+
+    const handleToggleNavidromeSong = useCallback((songId: string) => {
+        setSelectedNavidromeSongIds((prev) =>
+            prev.includes(songId) ? prev.filter((id) => id !== songId) : [...prev, songId],
+        );
     }, []);
 
+    const handleSavePlaylistViaNimiIntegration = useCallback(async () => {
+        if (isSavingIntegrationPlaylist) {
+            return;
+        }
+        const effectiveName =
+            integrationPlaylistName.trim() ||
+            (output.trim() ? extractTitleFromCuratorOutput(output, prompt) : 'AI Studio Mix');
+
+        setIsSavingIntegrationPlaylist(true);
+        setNavidromeStatusError(null);
+        setLastCreatedIntegrationPlaylist(null);
+
+        const result = await savePlaylistToNavidromeViaNimi({
+            curatedOutput: mode === 'playlist' ? output : undefined,
+            name: effectiveName,
+            songIds: selectedNavidromeSongIds,
+        });
+        setIsSavingIntegrationPlaylist(false);
+
+        if (result.status === 'created') {
+            const trackCount = result.playlist.songCount || result.matchedSongCount;
+            const summary = `Saved "${result.playlist.name}" (${trackCount} track${trackCount === 1 ? '' : 's'}) to Navidrome.`;
+            setLastCreatedIntegrationPlaylist(summary);
+            setNavidromeInfo((prev) =>
+                prev
+                    ? {
+                          ...prev,
+                          playlistCount: prev.playlistCount + 1,
+                      }
+                    : prev,
+            );
+            toast.success({ message: summary });
+        } else if (result.status === 'unavailable' || result.status === 'error') {
+            setNavidromeStatusError(result.message);
+        }
+    }, [
+        integrationPlaylistName,
+        isSavingIntegrationPlaylist,
+        mode,
+        output,
+        prompt,
+        selectedNavidromeSongIds,
+    ]);
+
     const handleSyncSave = useCallback(async () => {
-        if (isSyncingSave) return;
+        if (isSyncingSave) {
+            return;
+        }
         setIsSyncingSave(true);
 
         const bookmarks = sanitizeServerBookmarks(Object.values(serverList));
@@ -250,7 +382,9 @@ export const NimiMusicStudioDrawer = () => {
     }, [curations, isSyncingSave, serverList, setLastRuntimeSyncAt]);
 
     const handleSyncLoad = useCallback(async () => {
-        if (isSyncingLoad) return;
+        if (isSyncingLoad) {
+            return;
+        }
         setIsSyncingLoad(true);
 
         const result = await loadStudioFromRuntime();
@@ -273,6 +407,11 @@ export const NimiMusicStudioDrawer = () => {
     }, [isSyncingLoad, mergeRemoteStudio]);
 
     const presets = mode === 'liner-notes' ? LINER_NOTES_PRESETS : PLAYLIST_PRESETS;
+    const canSavePlaylistViaIntegration =
+        !isStreaming &&
+        (Boolean(mode === 'playlist' && output.trim()) ||
+            selectedNavidromeSongIds.length > 0 ||
+            Boolean(integrationPlaylistName.trim()));
 
     return (
         <Drawer
@@ -390,10 +529,7 @@ export const NimiMusicStudioDrawer = () => {
                                     </Text>
                                 )}
 
-                                <div
-                                    className={styles.outputBox}
-                                    data-testid="nimi-curator-output"
-                                >
+                                <div className={styles.outputBox} data-testid="nimi-curator-output">
                                     {output ? (
                                         output
                                     ) : (
@@ -479,6 +615,188 @@ export const NimiMusicStudioDrawer = () => {
                                                 Clear
                                             </Button>
                                         </Group>
+                                    )}
+                                </Stack>
+
+                                <Divider />
+
+                                <Stack
+                                    className={styles.integrationSection}
+                                    data-testid="nimi-navidrome-integration-section"
+                                    gap="sm"
+                                >
+                                    <Group align="center" justify="space-between" wrap="wrap">
+                                        <Group gap="xs">
+                                            <Icon icon="server" size="sm" />
+                                            <Text fw={500} size="sm">
+                                                Local Navidrome (Nimi Integration)
+                                            </Text>
+                                        </Group>
+                                        <Button
+                                            data-testid="nimi-navidrome-check-btn"
+                                            leftSection={<Icon icon="refresh" size="xs" />}
+                                            loading={isCheckingNavidrome}
+                                            onClick={handleCheckLocalNavidrome}
+                                            size="xs"
+                                            variant="default"
+                                        >
+                                            Check Local Navidrome via Nimi
+                                        </Button>
+                                    </Group>
+
+                                    <Text isMuted size="xs">
+                                        Permission-gated cross-app library discovery, catalog
+                                        search, and playlist creation via Nimi Home Integrations (
+                                        io.github.nimiplatform.navidrome.library.v1). For direct
+                                        audio streaming, add the server URL in Feishin&apos;s server
+                                        list.
+                                    </Text>
+
+                                    {navidromeInfo && (
+                                        <div
+                                            className={styles.integrationInfoCard}
+                                            data-testid="nimi-navidrome-info-card"
+                                        >
+                                            <Stack gap={4}>
+                                                <Group
+                                                    align="center"
+                                                    justify="space-between"
+                                                    wrap="wrap"
+                                                >
+                                                    <Text fw={600} size="xs">
+                                                        Endpoint: {navidromeInfo.openSubsonicUrl}
+                                                    </Text>
+                                                    <Button
+                                                        data-testid="nimi-navidrome-copy-url-btn"
+                                                        leftSection={
+                                                            <Icon icon="clipboardCopy" size="xs" />
+                                                        }
+                                                        onClick={() =>
+                                                            handleCopyText(
+                                                                navidromeInfo.openSubsonicUrl,
+                                                                'Copied Navidrome server URL for OpenSubsonic setup.',
+                                                            )
+                                                        }
+                                                        size="xs"
+                                                        variant="subtle"
+                                                    >
+                                                        Copy Server URL
+                                                    </Button>
+                                                </Group>
+                                                <Text isMuted size="xs">
+                                                    Version: {navidromeInfo.serverVersion} (
+                                                    OpenSubsonic {navidromeInfo.openSubsonicVersion}
+                                                    ) - Playlists: {navidromeInfo.playlistCount} -
+                                                    Scanned: {navidromeInfo.scannedSongCount} songs
+                                                    / {navidromeInfo.scannedAlbumCount} albums
+                                                </Text>
+                                                {navidromeAuthNotice && (
+                                                    <Text isMuted size="xs">
+                                                        Sign in to your local Navidrome window to
+                                                        enable authenticated playlist listing,
+                                                        search, and saving.
+                                                    </Text>
+                                                )}
+                                            </Stack>
+                                        </div>
+                                    )}
+
+                                    <Group align="flex-end" gap="xs" wrap="nowrap">
+                                        <TextInput
+                                            data-testid="nimi-navidrome-search-input"
+                                            onChange={(event) =>
+                                                setNavidromeSearchQuery(event.currentTarget.value)
+                                            }
+                                            placeholder="Search local Navidrome tracks via Nimi (optional)"
+                                            style={{ flex: 1 }}
+                                            value={navidromeSearchQuery}
+                                        />
+                                        <Button
+                                            data-testid="nimi-navidrome-search-btn"
+                                            leftSection={<Icon icon="search" size="xs" />}
+                                            loading={isSearchingNavidrome}
+                                            onClick={handleSearchLocalNavidrome}
+                                            size="sm"
+                                            variant="default"
+                                        >
+                                            Search
+                                        </Button>
+                                    </Group>
+
+                                    {navidromeSearchResults.length > 0 && (
+                                        <div
+                                            className={styles.integrationTrackList}
+                                            data-testid="nimi-navidrome-search-results"
+                                        >
+                                            {navidromeSearchResults.map((song) => {
+                                                const checked = selectedNavidromeSongIds.includes(
+                                                    song.id,
+                                                );
+                                                return (
+                                                    <label
+                                                        className={styles.integrationTrackRow}
+                                                        key={song.id}
+                                                    >
+                                                        <input
+                                                            checked={checked}
+                                                            onChange={() =>
+                                                                handleToggleNavidromeSong(song.id)
+                                                            }
+                                                            type="checkbox"
+                                                        />
+                                                        <span>
+                                                            {song.title} - {song.artist} (
+                                                            {song.album})
+                                                        </span>
+                                                    </label>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+
+                                    <Group align="flex-end" gap="xs" wrap="wrap">
+                                        <TextInput
+                                            data-testid="nimi-navidrome-playlist-name-input"
+                                            onChange={(event) =>
+                                                setIntegrationPlaylistName(
+                                                    event.currentTarget.value,
+                                                )
+                                            }
+                                            placeholder="Playlist name in Navidrome (defaults to curated title)"
+                                            style={{ flex: 1, minWidth: 200 }}
+                                            value={integrationPlaylistName}
+                                        />
+                                        <Button
+                                            data-testid="nimi-navidrome-save-playlist-btn"
+                                            disabled={!canSavePlaylistViaIntegration}
+                                            leftSection={<Icon icon="playlistAdd" size="sm" />}
+                                            loading={isSavingIntegrationPlaylist}
+                                            onClick={handleSavePlaylistViaNimiIntegration}
+                                            size="sm"
+                                            variant="filled"
+                                        >
+                                            Save Playlist via Nimi Integration
+                                        </Button>
+                                    </Group>
+
+                                    {lastCreatedIntegrationPlaylist && (
+                                        <Text
+                                            color="success"
+                                            data-testid="nimi-navidrome-created-msg"
+                                            size="xs"
+                                        >
+                                            {lastCreatedIntegrationPlaylist}
+                                        </Text>
+                                    )}
+
+                                    {navidromeStatusError && (
+                                        <Text
+                                            color="error"
+                                            data-testid="nimi-navidrome-error-msg"
+                                            size="xs"
+                                        >
+                                            {navidromeStatusError}
+                                        </Text>
                                     )}
                                 </Stack>
                             </Stack>

@@ -8,6 +8,9 @@ import { createRoot } from 'react-dom/client';
 
 import { App } from '/@/renderer/app';
 import { queryClient } from '/@/renderer/lib/react-query';
+import { initNimiShellForNativeRenderer } from '/@/renderer/nimi/shell-bootstrap';
+
+initNimiShellForNativeRenderer();
 
 function createIDBPersister(idbValidKey: IDBValidKey = 'reactQuery') {
     return {

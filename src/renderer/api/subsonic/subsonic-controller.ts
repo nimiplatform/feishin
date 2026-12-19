@@ -13,6 +13,7 @@ import {
     getDefaultTranscodingProfiles,
     getDirectPlayProfiles,
 } from '/@/renderer/features/player/components/audio-players';
+import { getProxiedServerUrl, toProxiedMusicServerUrl } from '/@/renderer/nimi/music-proxy-client';
 import { randomString } from '/@/renderer/utils';
 import { logger } from '/@/renderer/utils/logger';
 import { getServerUrl } from '/@/renderer/utils/normalize-server-url';
@@ -52,7 +53,7 @@ const getSubsonicImageRequest = ({
 }: ReplaceApiClientProps<ImageArgs>): ImageRequest | null => {
     const { id, size } = query;
     const imageSize = size;
-    const url = baseUrl || getServerUrl(server);
+    const url = toProxiedMusicServerUrl(baseUrl || getServerUrl(server));
 
     if (!url || !server?.credential) {
         return null;
@@ -262,7 +263,8 @@ function buildGetTranscodeStreamUrl(
         v: '1.13.0',
     });
 
-    return `${server?.url}/rest/getTranscodeStream.view?${params.toString()}&${server?.credential}`;
+    const resolvedBaseUrl = toProxiedMusicServerUrl(server?.url) ?? server?.url;
+    return `${resolvedBaseUrl}/rest/getTranscodeStream.view?${params.toString()}&${server?.credential}`;
 }
 
 function sortAndPaginate<T>(
@@ -975,9 +977,10 @@ export const SubsonicController: InternalControllerEndpoint = {
     },
     getDownloadUrl: (args) => {
         const { apiClientProps, query } = args;
+        const resolvedBaseUrl = getProxiedServerUrl(apiClientProps.server);
 
         return (
-            `${apiClientProps.server?.url}/rest/download.view` +
+            `${resolvedBaseUrl}/rest/download.view` +
             `?id=${query.id}` +
             `&${apiClientProps.server?.credential}` +
             '&v=1.13.0' +
@@ -1973,8 +1976,9 @@ export const SubsonicController: InternalControllerEndpoint = {
     getStreamUrl: async ({ apiClientProps, query }) => {
         const { server } = apiClientProps;
         const { bitrate, format, id, mediaType = 'song', skipAutoTranscode, transcode } = query;
+        const resolvedBaseUrl = getProxiedServerUrl(server);
 
-        const streamUrl = `${server?.url}/rest/stream.view?id=${id}&v=1.13.0&c=Feishin&${server?.credential}`;
+        const streamUrl = `${resolvedBaseUrl}/rest/stream.view?id=${id}&v=1.13.0&c=Feishin&${server?.credential}`;
 
         // If transcoding is explicitly enabled, just return the direct transcoded stream URL
         if (transcode) {
