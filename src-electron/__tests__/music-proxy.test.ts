@@ -252,4 +252,56 @@ describe('Feishin bounded music server proxy', () => {
         );
         expect(redirectRes.status).toBe(403);
     });
+
+    it('strips credential headers when redirecting across two different allowlisted origins', async () => {
+        let seenAuthHeaders: Record<string, string | undefined> = {};
+
+        const targetServer = http.createServer((req, res) => {
+            seenAuthHeaders = {
+                authorization: req.headers.authorization,
+                'x-emby-authorization': req.headers['x-emby-authorization'] as string | undefined,
+                'x-mediabrowser-token': req.headers['x-mediabrowser-token'] as string | undefined,
+                'x-nd-authorization': req.headers['x-nd-authorization'] as string | undefined,
+            };
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+        });
+        await new Promise<void>((resolve) => targetServer.listen(0, '127.0.0.1', () => resolve()));
+        cleanups.push(() => new Promise<void>((resolve) => targetServer.close(() => resolve())));
+        const targetPort = (targetServer.address() as { port: number }).port;
+        const targetOrigin = `http://127.0.0.1:${targetPort}`;
+
+        const sourceServer = http.createServer((_req, res) => {
+            res.writeHead(302, { Location: `${targetOrigin}/rest/ping.view` });
+            res.end();
+        });
+        await new Promise<void>((resolve) => sourceServer.listen(0, '127.0.0.1', () => resolve()));
+        cleanups.push(() => new Promise<void>((resolve) => sourceServer.close(() => resolve())));
+        const sourcePort = (sourceServer.address() as { port: number }).port;
+        const sourceOrigin = `http://127.0.0.1:${sourcePort}`;
+
+        const allowlist = new MusicServerOriginAllowlist(null, [sourceOrigin, targetOrigin]);
+        const proxyBase = encodeMusicServerProxyBaseUrl(sourceOrigin, 'https://feishin.invalid');
+
+        const res = await handleMusicProxyRequest(
+            new Request(`${proxyBase}/rest/redirect`, {
+                headers: {
+                    authorization: 'Bearer secret-a',
+                    'x-emby-authorization': 'MediaBrowser Token="secret-b"',
+                    'x-mediabrowser-token': 'secret-c',
+                    'x-nd-authorization': 'Bearer secret-d',
+                },
+                method: 'GET',
+            }),
+            {
+                allowlist,
+                rendererOrigin: 'https://feishin.invalid',
+            },
+        );
+        expect(res.status).toBe(200);
+        expect(seenAuthHeaders.authorization).toBeUndefined();
+        expect(seenAuthHeaders['x-emby-authorization']).toBeUndefined();
+        expect(seenAuthHeaders['x-mediabrowser-token']).toBeUndefined();
+        expect(seenAuthHeaders['x-nd-authorization']).toBeUndefined();
+    });
 });

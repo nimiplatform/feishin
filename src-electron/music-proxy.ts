@@ -35,19 +35,23 @@ const ALLOWED_METHODS = new Set(['DELETE', 'GET', 'HEAD', 'PATCH', 'POST', 'PUT'
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECT_HOPS = 3;
 
+const CREDENTIAL_REQUEST_HEADERS = [
+    'authorization',
+    'x-emby-authorization',
+    'x-mediabrowser-token',
+    'x-nd-authorization',
+] as const;
+
 const FORWARDED_REQUEST_HEADERS = [
     'accept',
     'accept-language',
-    'authorization',
+    ...CREDENTIAL_REQUEST_HEADERS,
     'cache-control',
     'content-type',
     'if-modified-since',
     'if-none-match',
     'if-range',
     'range',
-    'x-emby-authorization',
-    'x-mediabrowser-token',
-    'x-nd-authorization',
     'x-nd-client-unique-id',
 ] as const;
 
@@ -318,6 +322,12 @@ export async function handleMusicProxyRequest(
                     { error: 'Upstream redirect to an unconfigured server origin is forbidden.' },
                     { status: 403 },
                 );
+            }
+
+            if (nextUrl.origin !== currentUrl.origin) {
+                for (const headerName of CREDENTIAL_REQUEST_HEADERS) {
+                    forwardedHeaders.delete(headerName);
+                }
             }
 
             if (

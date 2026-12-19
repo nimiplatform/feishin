@@ -300,12 +300,7 @@ export const NimiMusicStudioDrawer = () => {
 
         if (result.status === 'completed') {
             setNavidromeSearchResults(result.songs);
-            setSelectedNavidromeSongIds((prev) => {
-                if (prev.length > 0) {
-                    return prev;
-                }
-                return result.songs.slice(0, 10).map((song) => song.id);
-            });
+            setSelectedNavidromeSongIds(result.songs.slice(0, 10).map((song) => song.id));
         } else if (result.status === 'unavailable' || result.status === 'error') {
             setNavidromeStatusError(result.message);
         }
