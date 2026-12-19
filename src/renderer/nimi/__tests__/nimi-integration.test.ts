@@ -3,6 +3,7 @@ import {
     type NimiAppScope,
     type NimiRequireRuntimeResult,
 } from '@nimiplatform/app-shell';
+import type { NimiAIConfigSnapshot, NimiImageCapabilityProfile } from '@nimiplatform/sdk/ai';
 import type {
     NimiLocalAppScenarioJobEvent,
     NimiLocalAppSubscription,
@@ -58,6 +59,7 @@ function createMockSubscription<T>(
 }
 
 function createMockScope(overrides: {
+    aiConfigGet?: ReturnType<typeof vi.fn>;
     artifactsRead?: ReturnType<typeof vi.fn>;
     readJson?: ReturnType<typeof vi.fn>;
     scenarioCancel?: ReturnType<typeof vi.fn>;
@@ -91,6 +93,13 @@ function createMockScope(overrides: {
                     streamTurn: overrides.streamTurn ?? vi.fn(),
                 },
             },
+            ...(overrides.aiConfigGet
+                ? {
+                      aiConfig: {
+                          get: overrides.aiConfigGet,
+                      },
+                  }
+                : {}),
             storage: {
                 readJson: overrides.readJson ?? vi.fn(),
                 removeJson: vi.fn(),
@@ -345,7 +354,44 @@ describe('AI Music Curator streaming, cancel, and error handling', () => {
 });
 
 describe('Optional AI Playlist Cover Art (artwork slot)', () => {
-    it('submits image-generate job, subscribes, reads artifact fallback, and returns data URL', async () => {
+    function createArtworkSnapshot(
+        image: Partial<NimiImageCapabilityProfile>,
+    ): NimiAIConfigSnapshot {
+        return {
+            config: null,
+            effectiveSelections: [
+                {
+                    capabilityContract: 'image.generate',
+                    capabilityProfile: {
+                        detail: {
+                            image: {
+                                supportedAspectRatios: [],
+                                supportedBackgrounds: [],
+                                supportedControlTypes: [],
+                                supportedOutputFormats: ['png'],
+                                supportedScales: [],
+                                supportedSizes: [],
+                                supportsNegativePrompt: true,
+                                supportsSeed: true,
+                                supportsStrength: false,
+                                ...image,
+                            },
+                            oneofKind: 'image',
+                        },
+                        inputRoles: [],
+                        silentIgnoreFields: [],
+                        wireDialect: '',
+                    },
+                    reasons: [],
+                    resource: null,
+                    state: 'ready',
+                },
+            ],
+            revision: 'rev-1',
+        };
+    }
+
+    function createCompletedArtworkMocks() {
         const jobEvents: NimiLocalAppScenarioJobEvent[] = [
             {
                 eventType: 'completed',
@@ -406,7 +452,20 @@ describe('Optional AI Playlist Cover Art (artwork slot)', () => {
             sizeBytes: 4,
         }));
 
+        return { artifactsRead, scenarioSubmit, scenarioSubscribe };
+    }
+
+    it('preserves aspectRatio "1:1" when supported by capabilityProfile while omitting unsupported quality/style', async () => {
+        const { artifactsRead, scenarioSubmit, scenarioSubscribe } = createCompletedArtworkMocks();
+        const aiConfigGet = vi.fn(async () =>
+            createArtworkSnapshot({
+                supportedAspectRatios: ['1:1', '16:9'],
+                supportedSizes: ['1024x1024'],
+            }),
+        );
+
         const scope = createMockScope({
+            aiConfigGet,
             artifactsRead,
             scenarioSubmit,
             scenarioSubscribe,
@@ -416,9 +475,13 @@ describe('Optional AI Playlist Cover Art (artwork slot)', () => {
         });
 
         const result = await generatePlaylistArtwork({ prompt: 'Neon Tokyo rain' });
+        expect(aiConfigGet).toHaveBeenCalledWith({ slotId: 'artwork' });
         expect(scenarioSubmit).toHaveBeenCalledWith(
             expect.objectContaining({
                 aspectRatio: '1:1',
+                quality: '',
+                size: '1024x1024',
+                style: '',
                 type: 'image-generate',
             }),
             { selection: { slotId: 'artwork' } },
@@ -429,6 +492,94 @@ describe('Optional AI Playlist Cover Art (artwork slot)', () => {
             mimeType: 'image/png',
             status: 'completed',
         });
+    });
+
+    it('omits aspectRatio/quality/style for local SD profiles with supportedSizes and empty supportedAspectRatios', async () => {
+        const { artifactsRead, scenarioSubmit, scenarioSubscribe } = createCompletedArtworkMocks();
+        const aiConfigGet = vi.fn(async () =>
+            createArtworkSnapshot({
+                supportedAspectRatios: [],
+                supportedSizes: ['512x512', '1024x1024'],
+            }),
+        );
+
+        const scope = createMockScope({
+            aiConfigGet,
+            artifactsRead,
+            scenarioSubmit,
+            scenarioSubscribe,
+        });
+        setNimiRuntimeBridgeOverrides({
+            requireRuntime: vi.fn(async () => ({ ok: true as const, scope })),
+        });
+
+        const result = await generatePlaylistArtwork({ prompt: 'Analog tape loop' });
+        expect(scenarioSubmit).toHaveBeenCalledWith(
+            expect.objectContaining({
+                aspectRatio: '',
+                quality: '',
+                size: '1024x1024',
+                style: '',
+                type: 'image-generate',
+            }),
+            { selection: { slotId: 'artwork' } },
+        );
+        expect(result.status).toBe('completed');
+    });
+
+    it('falls back to closest square supported size or empty fields when profile is restricted or unavailable', async () => {
+        const { artifactsRead, scenarioSubmit, scenarioSubscribe } = createCompletedArtworkMocks();
+        const aiConfigGet = vi.fn(async () =>
+            createArtworkSnapshot({
+                supportedAspectRatios: [],
+                supportedSizes: ['512x512', '768x768', '1024x768'],
+                supportsNegativePrompt: false,
+            }),
+        );
+
+        const restrictedScope = createMockScope({
+            aiConfigGet,
+            artifactsRead,
+            scenarioSubmit,
+            scenarioSubscribe,
+        });
+        setNimiRuntimeBridgeOverrides({
+            requireRuntime: vi.fn(async () => ({ ok: true as const, scope: restrictedScope })),
+        });
+
+        await generatePlaylistArtwork({ prompt: 'Velvet midnight jazz' });
+        expect(scenarioSubmit).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                aspectRatio: '',
+                negativePrompt: '',
+                quality: '',
+                size: '768x768',
+                style: '',
+                type: 'image-generate',
+            }),
+            { selection: { slotId: 'artwork' } },
+        );
+
+        const unavailableScope = createMockScope({
+            artifactsRead,
+            scenarioSubmit,
+            scenarioSubscribe,
+        });
+        setNimiRuntimeBridgeOverrides({
+            requireRuntime: vi.fn(async () => ({ ok: true as const, scope: unavailableScope })),
+        });
+
+        await generatePlaylistArtwork({ prompt: 'Minimal dub techno' });
+        expect(scenarioSubmit).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                aspectRatio: '',
+                quality: '',
+                size: '',
+                style: '',
+                type: 'image-generate',
+            }),
+            { selection: { slotId: 'artwork' } },
+        );
     });
 });
 

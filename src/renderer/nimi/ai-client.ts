@@ -1,4 +1,5 @@
 import type { NimiRequireRuntimeReason } from '@nimiplatform/app-shell';
+import type { NimiAIConfigSnapshot, NimiImageCapabilityProfile } from '@nimiplatform/sdk/ai';
 import type {
     NimiLocalAppImageGenerateSpec,
     NimiLocalAppScenarioArtifact,
@@ -290,11 +291,90 @@ function bytesToBase64(bytes: Uint8Array): string {
     return Buffer.from(bytes).toString('base64');
 }
 
+function buildArtworkGenerateSpec(
+    trimmedPrompt: string,
+    imageProfile: NimiImageCapabilityProfile | null,
+): NimiLocalAppImageGenerateSpec {
+    const aspectRatio = imageProfile?.supportedAspectRatios.includes('1:1') ? '1:1' : '';
+    const size = selectSquareArtworkSize(imageProfile?.supportedSizes);
+    const negativePrompt =
+        imageProfile?.supportsNegativePrompt === false
+            ? ''
+            : 'watermark, signature, blurry, low resolution, distorted text';
+    const outputFormat: NimiLocalAppImageGenerateSpec['outputFormat'] =
+        imageProfile &&
+        imageProfile.supportedOutputFormats.length > 0 &&
+        !imageProfile.supportedOutputFormats.includes('png')
+            ? ''
+            : 'png';
+
+    return {
+        aspectRatio,
+        n: 1,
+        negativePrompt,
+        outputFormat,
+        prompt: `Square vinyl album cover artwork, clean editorial design, no typography, ${trimmedPrompt}`,
+        quality: '',
+        size,
+        style: '',
+        type: 'image-generate',
+    };
+}
+
+function resolveArtworkImageProfile(
+    snapshot: NimiAIConfigSnapshot | null | undefined,
+): NimiImageCapabilityProfile | null {
+    const selection =
+        snapshot?.effectiveSelections?.find(
+            (item) => item.capabilityContract === 'image.generate',
+        ) ?? snapshot?.effectiveSelections?.[0];
+    if (!selection) {
+        return null;
+    }
+    const profile =
+        selection.capabilityProfile ??
+        (selection.resource?.oneofKind === 'local'
+            ? selection.resource.local.capabilityProfile
+            : selection.resource?.oneofKind === 'cloud'
+              ? selection.resource.cloud.target.capabilityProfile
+              : selection.resource?.oneofKind === 'external'
+                ? selection.resource.external.target.capabilityProfile
+                : undefined);
+    return profile?.detail?.oneofKind === 'image' ? profile.detail.image : null;
+}
+
 function selectPrimaryArtifact(
     artifacts: readonly NimiLocalAppScenarioArtifact[],
 ): NimiLocalAppScenarioArtifact | null {
     if (artifacts.length === 0) return null;
     return artifacts.find((item) => item.artifactRole === 'primary') ?? artifacts[0] ?? null;
+}
+
+function selectSquareArtworkSize(supportedSizes: readonly string[] | undefined): string {
+    if (!supportedSizes || supportedSizes.length === 0) {
+        return '';
+    }
+    if (supportedSizes.includes('1024x1024')) {
+        return '1024x1024';
+    }
+    let bestSquare: null | string = null;
+    let bestDiff = Number.POSITIVE_INFINITY;
+    for (const candidate of supportedSizes) {
+        const match = /^(\d+)x(\d+)$/iu.exec(candidate.trim());
+        if (!match) {
+            continue;
+        }
+        const width = Number(match[1]);
+        const height = Number(match[2]);
+        if (width > 0 && width === height) {
+            const diff = Math.abs(width - 1024);
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                bestSquare = candidate;
+            }
+        }
+    }
+    return bestSquare ?? supportedSizes[0] ?? '';
 }
 
 export async function generatePlaylistArtwork(
@@ -362,17 +442,21 @@ export async function generatePlaylistArtwork(
     internalController.signal.addEventListener('abort', onInternalAbort, { once: true });
 
     try {
-        const spec: NimiLocalAppImageGenerateSpec = {
-            aspectRatio: '1:1',
-            n: 1,
-            negativePrompt: 'watermark, signature, blurry, low resolution, distorted text',
-            outputFormat: 'png',
-            prompt: `Square vinyl album cover artwork, clean editorial design, no typography, ${trimmedPrompt}`,
-            quality: 'standard',
-            size: '1024x1024',
-            style: 'vivid',
-            type: 'image-generate',
-        };
+        let imageProfile: NimiImageCapabilityProfile | null = null;
+        if (typeof scope.client.aiConfig?.get === 'function') {
+            try {
+                const snapshot = await scope.client.aiConfig.get({ slotId: 'artwork' });
+                imageProfile = resolveArtworkImageProfile(snapshot);
+            } catch {
+                // Best-effort profile lookup; fall back to conservative empty optional fields.
+            }
+        }
+
+        if (cancelled) {
+            return { status: 'cancelled' };
+        }
+
+        const spec = buildArtworkGenerateSpec(trimmedPrompt, imageProfile);
 
         const submitResult = await scope.client.ai.scenarioJobs.submit(spec, {
             selection: { slotId: 'artwork' },

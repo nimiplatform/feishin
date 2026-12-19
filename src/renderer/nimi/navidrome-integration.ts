@@ -92,6 +92,7 @@ export type SaveNavidromePlaylistViaNimiResult =
           readonly matchedSongCount: number;
           readonly playlist: NavidromeIntegrationPlaylistItem;
           readonly status: 'created';
+          readonly targetRef: string;
       }
     | {
           readonly message: string;
@@ -109,6 +110,7 @@ export type SearchLocalNavidromeResult =
     | {
           readonly songs: readonly NavidromeIntegrationSongItem[];
           readonly status: 'completed';
+          readonly targetRef: string;
       }
     | {
           readonly status: 'connection-required';
@@ -116,6 +118,7 @@ export type SearchLocalNavidromeResult =
 
 export async function checkLocalNavidromeViaNimi(options?: {
     readonly pollIntervalMs?: number;
+    readonly preferredTargetRef?: null | string;
     readonly signal?: AbortSignal;
 }): Promise<CheckLocalNavidromeResult> {
     const runtimeResult = await guardNimiRuntime({
@@ -143,19 +146,18 @@ export async function checkLocalNavidromeViaNimi(options?: {
 
     try {
         const catalog = await scope.client.integration.listCatalog();
-        const target = findNavidromeIntegrationTarget(catalog);
+        const preferredTargetRef = options?.preferredTargetRef?.trim() || null;
+        const target = findNavidromeIntegrationTarget(catalog, preferredTargetRef);
         if (!target || !target.available) {
             return {
-                message:
-                    'Local Navidrome (io.github.nimiplatform.navidrome.library.v1) is not available. Ensure Navidrome is running, connected to Nimi, and permitted for Feishin in Nimi Home -> Integrations.',
+                message: preferredTargetRef
+                    ? 'The previously selected local Navidrome instance is no longer available. Re-check Navidrome in Nimi Home -> Integrations.'
+                    : 'Local Navidrome (io.github.nimiplatform.navidrome.library.v1) is not available. Ensure Navidrome is running, connected to Nimi, and permitted for Feishin in Nimi Home -> Integrations.',
                 status: 'unavailable',
             };
         }
 
-        if (
-            target.permittedOperations.length > 0 &&
-            !target.permittedOperations.includes('library.server_info')
-        ) {
+        if (!target.permittedOperations.includes('library.server_info')) {
             return {
                 message:
                     'Grant "library.server_info" permission to Feishin for Navidrome in Nimi Home -> Integrations.',
@@ -177,9 +179,7 @@ export async function checkLocalNavidromeViaNimi(options?: {
         let playlists: readonly NavidromeIntegrationPlaylistItem[] = [];
         let playlistAuthRequired = false;
 
-        const canListPlaylists =
-            target.permittedOperations.length === 0 ||
-            target.permittedOperations.includes('library.list_playlists');
+        const canListPlaylists = target.permittedOperations.includes('library.list_playlists');
 
         if (canListPlaylists) {
             try {
@@ -282,12 +282,18 @@ export function extractCandidateTrackQueriesFromCuration(curatedOutput: string):
 
 export function findNavidromeIntegrationTarget(
     catalog: readonly NimiIntegrationTarget[],
+    preferredTargetRef?: null | string,
 ): NimiIntegrationTarget | null {
     const matches = catalog.filter(
         (target) => target.integrationId === NAVIDROME_LIBRARY_INTEGRATION_ID,
     );
     if (matches.length === 0) {
         return null;
+    }
+    const normalizedPreferred = preferredTargetRef?.trim();
+    if (normalizedPreferred) {
+        const exact = matches.find((target) => target.targetRef === normalizedPreferred);
+        return exact?.available ? exact : null;
     }
     return matches.find((target) => target.available) ?? matches[0] ?? null;
 }
@@ -353,6 +359,7 @@ export async function savePlaylistToNavidromeViaNimi(
     },
     options?: {
         readonly pollIntervalMs?: number;
+        readonly preferredTargetRef?: null | string;
         readonly signal?: AbortSignal;
     },
 ): Promise<SaveNavidromePlaylistViaNimiResult> {
@@ -376,19 +383,18 @@ export async function savePlaylistToNavidromeViaNimi(
     const { scope } = runtimeResult;
     try {
         const catalog = await scope.client.integration.listCatalog();
-        const target = findNavidromeIntegrationTarget(catalog);
+        const preferredTargetRef = options?.preferredTargetRef?.trim() || null;
+        const target = findNavidromeIntegrationTarget(catalog, preferredTargetRef);
         if (!target || !target.available) {
             return {
-                message:
-                    'Local Navidrome is not available. Ensure Navidrome is running and permitted in Nimi Home -> Integrations.',
+                message: preferredTargetRef
+                    ? 'The selected local Navidrome instance is no longer available. Re-check or re-search Navidrome before saving.'
+                    : 'Local Navidrome is not available. Ensure Navidrome is running and permitted in Nimi Home -> Integrations.',
                 status: 'unavailable',
             };
         }
 
-        if (
-            target.permittedOperations.length > 0 &&
-            !target.permittedOperations.includes('library.create_playlist')
-        ) {
+        if (!target.permittedOperations.includes('library.create_playlist')) {
             return {
                 message:
                     'Grant "library.create_playlist" permission to Feishin for Navidrome in Nimi Home -> Integrations.',
@@ -406,9 +412,7 @@ export async function savePlaylistToNavidromeViaNimi(
             }
         }
 
-        const canSearch =
-            target.permittedOperations.length === 0 ||
-            target.permittedOperations.includes('library.search');
+        const canSearch = target.permittedOperations.includes('library.search');
 
         if (resolvedIds.length === 0 && canSearch && args.curatedOutput?.trim()) {
             const candidateQueries = extractCandidateTrackQueriesFromCuration(args.curatedOutput);
@@ -460,6 +464,7 @@ export async function savePlaylistToNavidromeViaNimi(
             matchedSongCount: resolvedIds.length,
             playlist: createdRes.data.playlist,
             status: 'created',
+            targetRef: target.targetRef,
         };
     } catch (error) {
         return {
@@ -476,6 +481,7 @@ export async function searchLocalNavidromeViaNimi(
     query: string,
     options?: {
         readonly pollIntervalMs?: number;
+        readonly preferredTargetRef?: null | string;
         readonly signal?: AbortSignal;
         readonly songCount?: number;
     },
@@ -495,19 +501,18 @@ export async function searchLocalNavidromeViaNimi(
     const { scope } = runtimeResult;
     try {
         const catalog = await scope.client.integration.listCatalog();
-        const target = findNavidromeIntegrationTarget(catalog);
+        const preferredTargetRef = options?.preferredTargetRef?.trim() || null;
+        const target = findNavidromeIntegrationTarget(catalog, preferredTargetRef);
         if (!target || !target.available) {
             return {
-                message:
-                    'Local Navidrome is not available. Ensure Navidrome is running and permitted in Nimi Home -> Integrations.',
+                message: preferredTargetRef
+                    ? 'The selected local Navidrome instance is no longer available. Re-check Local Navidrome before searching.'
+                    : 'Local Navidrome is not available. Ensure Navidrome is running and permitted in Nimi Home -> Integrations.',
                 status: 'unavailable',
             };
         }
 
-        if (
-            target.permittedOperations.length > 0 &&
-            !target.permittedOperations.includes('library.search')
-        ) {
+        if (!target.permittedOperations.includes('library.search')) {
             return {
                 message:
                     'Grant "library.search" permission to Feishin for Navidrome in Nimi Home -> Integrations.',
@@ -534,6 +539,7 @@ export async function searchLocalNavidromeViaNimi(
         return {
             songs: Array.isArray(res.data?.songs) ? res.data.songs : [],
             status: 'completed',
+            targetRef: target.targetRef,
         };
     } catch (error) {
         return {

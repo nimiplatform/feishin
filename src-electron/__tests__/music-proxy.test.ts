@@ -304,4 +304,95 @@ describe('Feishin bounded music server proxy', () => {
         expect(seenAuthHeaders['x-mediabrowser-token']).toBeUndefined();
         expect(seenAuthHeaders['x-nd-authorization']).toBeUndefined();
     });
+
+    it('rejects cross-origin 307 redirect carrying a POST body with 403 while preserving 303 POST->GET redirects', async () => {
+        let targetHitCount = 0;
+        let lastTargetMethod: string | undefined;
+        let lastTargetAuth: string | undefined;
+        let lastTargetBody = '';
+
+        const targetServer = http.createServer((req, res) => {
+            targetHitCount += 1;
+            lastTargetMethod = req.method;
+            lastTargetAuth = req.headers.authorization;
+            const chunks: Buffer[] = [];
+            req.on('data', (chunk: Buffer) => chunks.push(chunk));
+            req.on('end', () => {
+                lastTargetBody = Buffer.concat(chunks).toString('utf8');
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: true }));
+            });
+        });
+        await new Promise<void>((resolve) => targetServer.listen(0, '127.0.0.1', () => resolve()));
+        cleanups.push(() => new Promise<void>((resolve) => targetServer.close(() => resolve())));
+        const targetPort = (targetServer.address() as { port: number }).port;
+        const targetOrigin = `http://127.0.0.1:${targetPort}`;
+
+        const sourceServer = http.createServer((req, res) => {
+            if (req.url === '/redirect-307') {
+                res.writeHead(307, { Location: `${targetOrigin}/auth/login` });
+                res.end();
+                return;
+            }
+            if (req.url === '/redirect-303') {
+                res.writeHead(303, { Location: `${targetOrigin}/rest/ping.view` });
+                res.end();
+                return;
+            }
+            res.writeHead(404);
+            res.end();
+        });
+        await new Promise<void>((resolve) => sourceServer.listen(0, '127.0.0.1', () => resolve()));
+        cleanups.push(() => new Promise<void>((resolve) => sourceServer.close(() => resolve())));
+        const sourcePort = (sourceServer.address() as { port: number }).port;
+        const sourceOrigin = `http://127.0.0.1:${sourcePort}`;
+
+        const allowlist = new MusicServerOriginAllowlist(null, [sourceOrigin, targetOrigin]);
+        const proxyBase = encodeMusicServerProxyBaseUrl(sourceOrigin, 'https://feishin.invalid');
+
+        // Cross-origin 307 with POST body must fail closed with 403 and never contact targetServer
+        const rejectedRes = await handleMusicProxyRequest(
+            new Request(`${proxyBase}/redirect-307`, {
+                body: JSON.stringify({ password: 'secret', username: 'alice' }),
+                headers: {
+                    authorization: 'Bearer secret-token',
+                    'content-type': 'application/json',
+                    origin: 'https://feishin.invalid',
+                },
+                method: 'POST',
+            }),
+            {
+                allowlist,
+                rendererOrigin: 'https://feishin.invalid',
+            },
+        );
+        expect(rejectedRes.status).toBe(403);
+        const rejectedPayload = (await rejectedRes.json()) as { error: string };
+        expect(rejectedPayload.error).toBe(
+            'Upstream cross-origin redirect with request body is forbidden.',
+        );
+        expect(targetHitCount).toBe(0);
+
+        // Cross-origin 303 converts POST -> bodyless GET and strips credentials
+        const seeOtherRes = await handleMusicProxyRequest(
+            new Request(`${proxyBase}/redirect-303`, {
+                body: JSON.stringify({ password: 'secret', username: 'alice' }),
+                headers: {
+                    authorization: 'Bearer secret-token',
+                    'content-type': 'application/json',
+                    origin: 'https://feishin.invalid',
+                },
+                method: 'POST',
+            }),
+            {
+                allowlist,
+                rendererOrigin: 'https://feishin.invalid',
+            },
+        );
+        expect(seeOtherRes.status).toBe(200);
+        expect(targetHitCount).toBe(1);
+        expect(lastTargetMethod).toBe('GET');
+        expect(lastTargetAuth).toBeUndefined();
+        expect(lastTargetBody).toBe('');
+    });
 });

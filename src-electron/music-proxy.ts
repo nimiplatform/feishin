@@ -324,12 +324,6 @@ export async function handleMusicProxyRequest(
                 );
             }
 
-            if (nextUrl.origin !== currentUrl.origin) {
-                for (const headerName of CREDENTIAL_REQUEST_HEADERS) {
-                    forwardedHeaders.delete(headerName);
-                }
-            }
-
             if (
                 upstream.status === 303 ||
                 ((upstream.status === 301 || upstream.status === 302) && currentMethod === 'POST')
@@ -337,6 +331,18 @@ export async function handleMusicProxyRequest(
                 currentMethod = 'GET';
                 currentBody = undefined;
                 forwardedHeaders.delete('content-type');
+            }
+
+            if (nextUrl.origin !== currentUrl.origin) {
+                if (currentBody !== undefined) {
+                    return Response.json(
+                        { error: 'Upstream cross-origin redirect with request body is forbidden.' },
+                        { status: 403 },
+                    );
+                }
+                for (const headerName of CREDENTIAL_REQUEST_HEADERS) {
+                    forwardedHeaders.delete(headerName);
+                }
             }
             currentUrl = nextUrl;
         }

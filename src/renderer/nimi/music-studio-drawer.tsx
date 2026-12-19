@@ -96,10 +96,12 @@ export const NimiMusicStudioDrawer = () => {
 
     const [isCheckingNavidrome, setIsCheckingNavidrome] = useState(false);
     const [navidromeInfo, setNavidromeInfo] = useState<NavidromeIntegrationServerInfo | null>(null);
+    const [navidromeTargetRef, setNavidromeTargetRef] = useState<null | string>(null);
     const [navidromeAuthNotice, setNavidromeAuthNotice] = useState(false);
     const [navidromeStatusError, setNavidromeStatusError] = useState<null | string>(null);
     const [navidromeSearchQuery, setNavidromeSearchQuery] = useState('');
     const [isSearchingNavidrome, setIsSearchingNavidrome] = useState(false);
+    const [navidromeSearchTargetRef, setNavidromeSearchTargetRef] = useState<null | string>(null);
     const [navidromeSearchResults, setNavidromeSearchResults] = useState<
         readonly NavidromeIntegrationSongItem[]
     >([]);
@@ -281,12 +283,18 @@ export const NimiMusicStudioDrawer = () => {
         setIsCheckingNavidrome(false);
 
         if (result.status === 'ready') {
+            if (navidromeSearchTargetRef && navidromeSearchTargetRef !== result.targetRef) {
+                setNavidromeSearchResults([]);
+                setSelectedNavidromeSongIds([]);
+                setNavidromeSearchTargetRef(null);
+            }
             setNavidromeInfo(result.serverInfo);
+            setNavidromeTargetRef(result.targetRef);
             setNavidromeAuthNotice(result.playlistAuthRequired);
         } else if (result.status === 'unavailable' || result.status === 'error') {
             setNavidromeStatusError(result.message);
         }
-    }, [isCheckingNavidrome]);
+    }, [isCheckingNavidrome, navidromeSearchTargetRef]);
 
     const handleSearchLocalNavidrome = useCallback(async () => {
         if (isSearchingNavidrome) {
@@ -295,16 +303,19 @@ export const NimiMusicStudioDrawer = () => {
         setIsSearchingNavidrome(true);
         setNavidromeStatusError(null);
 
-        const result = await searchLocalNavidromeViaNimi(navidromeSearchQuery);
+        const result = await searchLocalNavidromeViaNimi(navidromeSearchQuery, {
+            preferredTargetRef: navidromeTargetRef,
+        });
         setIsSearchingNavidrome(false);
 
         if (result.status === 'completed') {
+            setNavidromeSearchTargetRef(result.targetRef);
             setNavidromeSearchResults(result.songs);
             setSelectedNavidromeSongIds(result.songs.slice(0, 10).map((song) => song.id));
         } else if (result.status === 'unavailable' || result.status === 'error') {
             setNavidromeStatusError(result.message);
         }
-    }, [isSearchingNavidrome, navidromeSearchQuery]);
+    }, [isSearchingNavidrome, navidromeSearchQuery, navidromeTargetRef]);
 
     const handleToggleNavidromeSong = useCallback((songId: string) => {
         setSelectedNavidromeSongIds((prev) =>
@@ -324,11 +335,21 @@ export const NimiMusicStudioDrawer = () => {
         setNavidromeStatusError(null);
         setLastCreatedIntegrationPlaylist(null);
 
-        const result = await savePlaylistToNavidromeViaNimi({
-            curatedOutput: mode === 'playlist' ? output : undefined,
-            name: effectiveName,
-            songIds: selectedNavidromeSongIds,
-        });
+        const boundTargetRef =
+            selectedNavidromeSongIds.length > 0
+                ? navidromeSearchTargetRef
+                : (navidromeSearchTargetRef ?? navidromeTargetRef);
+
+        const result = await savePlaylistToNavidromeViaNimi(
+            {
+                curatedOutput: mode === 'playlist' ? output : undefined,
+                name: effectiveName,
+                songIds: selectedNavidromeSongIds,
+            },
+            {
+                preferredTargetRef: boundTargetRef,
+            },
+        );
         setIsSavingIntegrationPlaylist(false);
 
         if (result.status === 'created') {
@@ -336,7 +357,7 @@ export const NimiMusicStudioDrawer = () => {
             const summary = `Saved "${result.playlist.name}" (${trackCount} track${trackCount === 1 ? '' : 's'}) to Navidrome.`;
             setLastCreatedIntegrationPlaylist(summary);
             setNavidromeInfo((prev) =>
-                prev
+                prev && (!navidromeTargetRef || navidromeTargetRef === result.targetRef)
                     ? {
                           ...prev,
                           playlistCount: prev.playlistCount + 1,
@@ -351,6 +372,8 @@ export const NimiMusicStudioDrawer = () => {
         integrationPlaylistName,
         isSavingIntegrationPlaylist,
         mode,
+        navidromeSearchTargetRef,
+        navidromeTargetRef,
         output,
         prompt,
         selectedNavidromeSongIds,

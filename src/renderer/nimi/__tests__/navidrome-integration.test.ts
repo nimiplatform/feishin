@@ -11,6 +11,7 @@ import { buildProxiedMusicServerUrl } from '../music-proxy-client';
 import {
     checkLocalNavidromeViaNimi,
     extractCandidateTrackQueriesFromCuration,
+    findNavidromeIntegrationTarget,
     invokeAndPollIntegrationCall,
     NAVIDROME_LIBRARY_INTEGRATION_ID,
     savePlaylistToNavidromeViaNimi,
@@ -388,6 +389,7 @@ describe('Feishin renderer music proxy URL builder & Navidrome Nimi Integration'
         expect(searchRes.status).toBe('completed');
         if (searchRes.status === 'completed') {
             expect(searchRes.songs[0]?.id).toBe('song-midnight');
+            expect(searchRes.targetRef).toBe('target-nd-1');
         }
 
         const createRes = await savePlaylistToNavidromeViaNimi(
@@ -395,12 +397,16 @@ describe('Feishin renderer music proxy URL builder & Navidrome Nimi Integration'
                 curatedOutput: curatedText,
                 name: 'Nocturnal Loopback Mix',
             },
-            { pollIntervalMs: 5 },
+            {
+                pollIntervalMs: 5,
+                preferredTargetRef: searchRes.status === 'completed' ? searchRes.targetRef : null,
+            },
         );
         expect(createRes.status).toBe('created');
         if (createRes.status === 'created') {
             expect(createRes.playlist.name).toBe('Nocturnal Loopback Mix');
             expect(createRes.matchedSongCount).toBe(2);
+            expect(createRes.targetRef).toBe('target-nd-1');
         }
         expect(getCall).toHaveBeenCalledWith({ callId: 'create-pl-call' });
 
@@ -415,5 +421,134 @@ describe('Feishin renderer music proxy URL builder & Navidrome Nimi Integration'
         });
         const blocked = await checkLocalNavidromeViaNimi();
         expect(blocked.status).toBe('connection-required');
+    });
+
+    it('fails closed when a locked preferredTargetRef disappears, becomes unavailable, or loses permission instead of falling back', async () => {
+        const targetA: NimiIntegrationTarget = {
+            accountLabel: 'local',
+            available: true,
+            displayName: 'Navidrome A',
+            integrationId: NAVIDROME_LIBRARY_INTEGRATION_ID,
+            kind: 'app',
+            operations: [],
+            permittedOperations: ['library.search', 'library.create_playlist'],
+            skill: 'Navidrome library',
+            targetRef: 'target-nd-a',
+        };
+        const targetB: NimiIntegrationTarget = {
+            accountLabel: 'local',
+            available: true,
+            displayName: 'Navidrome B',
+            integrationId: NAVIDROME_LIBRARY_INTEGRATION_ID,
+            kind: 'app',
+            operations: [],
+            permittedOperations: ['library.search', 'library.create_playlist'],
+            skill: 'Navidrome library',
+            targetRef: 'target-nd-b',
+        };
+
+        expect(findNavidromeIntegrationTarget([targetB, targetA], 'target-nd-a')?.targetRef).toBe(
+            'target-nd-a',
+        );
+        expect(findNavidromeIntegrationTarget([targetB], 'target-nd-a')).toBeNull();
+        expect(
+            findNavidromeIntegrationTarget(
+                [{ ...targetA, available: false }, targetB],
+                'target-nd-a',
+            ),
+        ).toBeNull();
+
+        let catalog: readonly NimiIntegrationTarget[] = [targetA, targetB];
+        const invoke = vi.fn(
+            async ({ operation, targetRef }: { operation: string; targetRef: string }) =>
+                ({
+                    accountLabel: 'local',
+                    callId: 'call-search-a',
+                    consumerDisplayName: 'Feishin',
+                    createdAt: null,
+                    errorCode: '',
+                    operation,
+                    resultJson: JSON.stringify({
+                        query: 'echo',
+                        songs: [
+                            {
+                                album: 'Album A',
+                                artist: 'Artist A',
+                                duration: 180,
+                                id: 'song-a-1',
+                                title: 'Echo A',
+                            },
+                        ],
+                    }),
+                    status: 'completed',
+                    targetDisplayName: 'Navidrome A',
+                    targetRef,
+                    updatedAt: null,
+                }) satisfies NimiIntegrationCall,
+        );
+
+        const scope = createIntegrationScope({
+            invoke,
+            listCatalog: vi.fn(async () => catalog),
+        });
+        setNimiRuntimeBridgeOverrides({
+            requireRuntime: vi.fn(async (): Promise<NimiRequireRuntimeResult> => ({
+                ok: true,
+                scope,
+            })),
+        });
+
+        // 1. Search locks onto target-nd-a
+        const searchRes = await searchLocalNavidromeViaNimi('echo', { pollIntervalMs: 5 });
+        expect(searchRes.status).toBe('completed');
+        if (searchRes.status !== 'completed') {
+            return;
+        }
+        expect(searchRes.targetRef).toBe('target-nd-a');
+
+        // 2. Original target disappears while target-nd-b remains available -> MUST fail closed
+        catalog = [targetB];
+        const missingTargetSave = await savePlaylistToNavidromeViaNimi(
+            {
+                name: 'Bound Playlist',
+                songIds: ['song-a-1'],
+            },
+            {
+                pollIntervalMs: 5,
+                preferredTargetRef: searchRes.targetRef,
+            },
+        );
+        expect(missingTargetSave.status).toBe('unavailable');
+        expect(invoke).toHaveBeenCalledTimes(1);
+
+        // 3. Original target returns but without create_playlist permission -> MUST fail closed
+        catalog = [{ ...targetA, permittedOperations: ['library.search'] }, targetB];
+        const unpermittedSave = await savePlaylistToNavidromeViaNimi(
+            {
+                name: 'Bound Playlist',
+                songIds: ['song-a-1'],
+            },
+            {
+                pollIntervalMs: 5,
+                preferredTargetRef: searchRes.targetRef,
+            },
+        );
+        expect(unpermittedSave.status).toBe('unavailable');
+        expect(invoke).toHaveBeenCalledTimes(1);
+
+        // 4. Original target has all permissions revoked (empty permittedOperations) -> MUST fail closed
+        catalog = [{ ...targetA, permittedOperations: [] }, targetB];
+        const emptyPermsSave = await savePlaylistToNavidromeViaNimi(
+            {
+                name: 'Bound Playlist',
+                songIds: ['song-a-1'],
+            },
+            {
+                pollIntervalMs: 5,
+                preferredTargetRef: searchRes.targetRef,
+            },
+        );
+        expect(emptyPermsSave.status).toBe('unavailable');
+        expect(invoke).toHaveBeenCalledTimes(1);
     });
 });
