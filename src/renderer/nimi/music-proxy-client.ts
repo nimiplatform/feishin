@@ -2,11 +2,84 @@ import type { ServerListItem } from '/@/shared/types/domain-types';
 
 import { getServerUrl, normalizeServerUrl } from '/@/renderer/utils/normalize-server-url';
 
+export type DlnaPlayerBridge = Window['api']['dlnaPlayer'];
+export type DlnaPlayerListenerBridge = Window['api']['dlnaPlayerListener'];
+
 export const MUSIC_PROXY_PREFIX = '/_music_proxy';
+
+export type CredentialStorageMode = 'os-encrypted' | 'session-only';
+
+export interface FeishinCredentialHostBridge {
+    readonly clearPassword: (serverId: string) => Promise<{ readonly ok: boolean }>;
+    readonly clearServer: (serverId: string) => Promise<{ readonly ok: boolean }>;
+    readonly getPassword: (serverId: string) => Promise<null | string>;
+    readonly getStatus: () => Promise<{
+        readonly encryptionAvailable: boolean;
+        readonly storageMode: CredentialStorageMode;
+    }>;
+    readonly loadAll: () => Promise<{
+        readonly credentials: Record<
+            string,
+            { readonly credential?: string; readonly ndCredential?: string }
+        >;
+        readonly encryptionAvailable: boolean;
+        readonly storageMode: CredentialStorageMode;
+    }>;
+    readonly set: (payload: {
+        readonly credential?: null | string;
+        readonly ndCredential?: null | string;
+        readonly password?: null | string;
+        readonly serverId: string;
+    }) => Promise<{
+        readonly encryptionAvailable: boolean;
+        readonly persisted: boolean;
+        readonly storageMode: CredentialStorageMode;
+    }>;
+}
 
 export interface FeishinNimiHostBridge {
     readonly allowMusicServerOrigin: (serverUrl: string) => Promise<string>;
+    readonly credentials?: FeishinCredentialHostBridge;
+    readonly dlnaPlayer?: DlnaPlayerBridge;
+    readonly dlnaPlayerListener?: DlnaPlayerListenerBridge;
+    readonly onNimiSessionInvalidated?: (
+        cb: (payload: { readonly reasonCode: string }) => void,
+    ) => () => void;
     readonly syncMusicServerOrigins: (serverUrls: readonly string[]) => Promise<readonly string[]>;
+}
+
+export function assertRequestMatchesServerOrigin(
+    requestUrl: string,
+    server: null | Pick<ServerListItem, 'preferRemoteUrl' | 'remoteUrl' | 'url'> | undefined,
+    forceRemoteUrl?: boolean,
+): void {
+    if (!server) {
+        return;
+    }
+    const expectedBase = getProxiedServerUrl(server, forceRemoteUrl);
+    if (!expectedBase) {
+        throw new Error('Selected music server URL is not configured.');
+    }
+    const expectedParsed = new URL(expectedBase);
+    const actualParsed = new URL(requestUrl);
+
+    if (actualParsed.origin !== expectedParsed.origin) {
+        throw new Error(
+            'Refused to send music server credentials to an origin that does not match the selected server.',
+        );
+    }
+
+    // When routed via same-origin /_music_proxy/<scheme>/<host>, verify the encoded upstream
+    // origin prefix also matches the selected server exactly.
+    if (expectedParsed.pathname.startsWith(`${MUSIC_PROXY_PREFIX}/`)) {
+        const expectedSegments = expectedParsed.pathname.split('/').slice(0, 4).join('/');
+        const actualSegments = actualParsed.pathname.split('/').slice(0, 4).join('/');
+        if (actualSegments.toLowerCase() !== expectedSegments.toLowerCase()) {
+            throw new Error(
+                'Refused to send music server credentials to a different proxied server origin.',
+            );
+        }
+    }
 }
 
 export function buildProxiedMusicServerUrl(rawServerUrl: string, proxyOrigin: string): string {
@@ -60,10 +133,10 @@ export function getFeishinNimiHostBridge(): FeishinNimiHostBridge | null {
 }
 
 export function getProxiedServerUrl(
-    server: null | ServerListItem | undefined,
+    server: null | Pick<ServerListItem, 'preferRemoteUrl' | 'remoteUrl' | 'url'> | undefined,
     forceRemoteUrl?: boolean,
 ): string | undefined {
-    const resolved = getServerUrl(server, forceRemoteUrl);
+    const resolved = getServerUrl(server as null | ServerListItem | undefined, forceRemoteUrl);
     return toProxiedMusicServerUrl(resolved);
 }
 

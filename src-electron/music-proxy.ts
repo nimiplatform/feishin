@@ -37,23 +37,42 @@ const MAX_REDIRECT_HOPS = 3;
 
 const CREDENTIAL_REQUEST_HEADERS = [
     'authorization',
+    'cookie',
+    'x-api-key',
     'x-emby-authorization',
     'x-mediabrowser-token',
     'x-nd-authorization',
+    'x-nd-client-unique-id',
 ] as const;
 
 const FORWARDED_REQUEST_HEADERS = [
     'accept',
     'accept-language',
-    ...CREDENTIAL_REQUEST_HEADERS,
+    'authorization',
     'cache-control',
     'content-type',
     'if-modified-since',
     'if-none-match',
     'if-range',
     'range',
+    'x-api-key',
+    'x-emby-authorization',
+    'x-mediabrowser-token',
+    'x-nd-authorization',
     'x-nd-client-unique-id',
 ] as const;
+
+const CREDENTIAL_QUERY_KEYS = new Set([
+    'access_token',
+    'api_key',
+    'apikey',
+    'p',
+    'password',
+    's',
+    't',
+    'token',
+    'u',
+]);
 
 const STRIPPED_RESPONSE_HEADERS = new Set([
     'clear-site-data',
@@ -343,6 +362,7 @@ export async function handleMusicProxyRequest(
                 for (const headerName of CREDENTIAL_REQUEST_HEADERS) {
                     forwardedHeaders.delete(headerName);
                 }
+                stripCrossOriginQueryCredentials(currentUrl, nextUrl);
             }
             currentUrl = nextUrl;
         }
@@ -539,4 +559,40 @@ function isMediaContentType(contentType: null | string): boolean {
     }
     const lower = contentType.trim().toLowerCase();
     return lower.startsWith('audio/') || lower.startsWith('image/') || lower.startsWith('video/');
+}
+
+function stripCrossOriginQueryCredentials(sourceUrl: URL, targetUrl: URL): void {
+    const sourceValues = new Map<string, Set<string>>();
+    for (const [key, value] of sourceUrl.searchParams.entries()) {
+        const lower = key.toLowerCase();
+        if (!CREDENTIAL_QUERY_KEYS.has(lower)) {
+            continue;
+        }
+        let values = sourceValues.get(lower);
+        if (!values) {
+            values = new Set<string>();
+            sourceValues.set(lower, values);
+        }
+        values.add(value);
+    }
+
+    const keysToDelete: string[] = [];
+    for (const [key, value] of targetUrl.searchParams.entries()) {
+        const lower = key.toLowerCase();
+        if (!CREDENTIAL_QUERY_KEYS.has(lower)) {
+            continue;
+        }
+        const echoedFromSource = sourceValues.get(lower)?.has(value) ?? false;
+        const alwaysStripKey =
+            lower === 'apikey' ||
+            lower === 'api_key' ||
+            lower === 'password' ||
+            lower === 'access_token';
+        if (echoedFromSource || alwaysStripKey) {
+            keysToDelete.push(key);
+        }
+    }
+    for (const key of keysToDelete) {
+        targetUrl.searchParams.delete(key);
+    }
 }

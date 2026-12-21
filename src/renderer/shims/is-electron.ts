@@ -1,11 +1,19 @@
+import { isFullElectronPreload } from '/@/renderer/utils/host-capabilities';
+
 /**
- * Nimi managed-web / web carrier shim for `is-electron`.
+ * Host-truthful `is-electron` shim.
  *
- * Inside Nimi Home Desktop's managed-web webview, `navigator.userAgent` includes
- * `Electron`, which would cause upstream `is-electron` to return `true` even though
- * Feishin's native Electron preload (`window.api`) is not present. Returning `false`
- * ensures the web renderer never dereferences `window.api.*`.
+ * Upstream `is-electron` inspects `navigator.userAgent` for `"Electron"`, which falsely
+ * returns `true` inside managed-web webviews where Feishin's upstream Electron preload
+ * (`window.api`) is absent, while hardcoding `return false` breaks capability detection
+ * whenever `window.api` IS exposed.
+ *
+ * Returning `isFullElectronPreload()` guarantees `window.api.*` is only accessed when
+ * genuinely exposed, while Desktop Electron capabilities that work via Chromium Web APIs
+ * (audio output device selection via `enumerateDevices`/`setSinkId`) or Nimi's native
+ * desktop preload (`window.feishinNimiHost` for DLNA casting and OS-encrypted credentials)
+ * are detected explicitly via `/@/renderer/utils/host-capabilities`.
  */
 export default function isElectron(): boolean {
-    return false;
+    return isFullElectronPreload();
 }

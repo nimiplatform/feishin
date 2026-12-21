@@ -1,4 +1,3 @@
-import isElectron from 'is-electron';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -7,6 +6,7 @@ import {
     ListConfigTable,
 } from '/@/renderer/features/shared/components/list-config-menu';
 import { SettingsButton } from '/@/renderer/features/shared/components/settings-button';
+import { getDlnaPlayer } from '/@/renderer/utils/host-capabilities';
 import { Paper } from '/@/shared/components/paper/paper';
 import { Popover } from '/@/shared/components/popover/popover';
 import { Slider } from '/@/shared/components/slider/slider';
@@ -22,7 +22,7 @@ interface SpeakerProperties {
     treble: number;
 }
 
-const dlnaPlayer = isElectron() ? window.api.dlnaPlayer : null;
+const dlnaPlayer = getDlnaPlayer();
 export const SpeakerPropertiesButton = ({
     deviceId,
     deviceName,

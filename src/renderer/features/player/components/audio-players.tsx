@@ -47,6 +47,7 @@ import {
     usePlaybackType,
     useSettingsStoreActions,
 } from '/@/renderer/store';
+import { supportsAudioOutputDeviceSelection } from '/@/renderer/utils/host-capabilities';
 import { logger } from '/@/renderer/utils/logger';
 import { toast } from '/@/shared/components/toast/toast';
 import { LibraryItem } from '/@/shared/types/domain-types';
@@ -319,29 +320,26 @@ const AudioPlayersContent = ({
     }, [audioContext]);
 
     useEffect(() => {
-        // Not standard, just used in chromium-based browsers. See
-        // https://developer.chrome.com/blog/audiocontext-setsinkid/.
-
-        if (!isElectron()) {
+        // Supported in Chromium/Electron audio engines via AudioContext.setSinkId.
+        // See https://developer.chrome.com/blog/audiocontext-setsinkid/.
+        if (playbackType !== PlayerType.WEB || !supportsAudioOutputDeviceSelection()) {
             return;
         }
 
-        if (playbackType !== PlayerType.WEB) {
-            return;
-        }
-
-        if (audioContext && 'setSinkId' in audioContext.context && audioDeviceId) {
+        if (audioContext && 'setSinkId' in audioContext.context && audioDeviceId !== undefined) {
             const setSink = async () => {
                 try {
                     if (audioContext.context.state !== 'closed') {
-                        await (audioContext.context as any).setSinkId(audioDeviceId);
+                        const sinkId =
+                            !audioDeviceId || audioDeviceId === 'default' ? '' : audioDeviceId;
+                        await (audioContext.context as any).setSinkId(sinkId);
                     }
                 } catch (error) {
                     toast.error({ message: `Error setting sink: ${(error as Error).message}` });
                 }
             };
 
-            setSink();
+            void setSink();
         }
     }, [audioContext, audioDeviceId, playbackType]);
 

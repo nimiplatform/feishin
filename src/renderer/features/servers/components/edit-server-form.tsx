@@ -1,11 +1,15 @@
 import { closeAllModals } from '@mantine/modals';
-import isElectron from 'is-electron';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import i18n from '/@/i18n/i18n';
 import { api } from '/@/renderer/api';
 import { queryClient } from '/@/renderer/lib/react-query';
+import {
+    canSaveServerPassword,
+    removeServerPassword,
+    saveServerPassword,
+} from '/@/renderer/nimi/credential-vault';
 import { getServerById, useAuthStoreActions } from '/@/renderer/store';
 import { Checkbox } from '/@/shared/components/checkbox/checkbox';
 import { Group } from '/@/shared/components/group/group';
@@ -24,8 +28,6 @@ import {
     ServerListItemWithCredential,
     ServerType,
 } from '/@/shared/types/domain-types';
-
-const localSettings = isElectron() ? window.api.localSettings : null;
 
 interface EditServerFormProps {
     isUpdate?: boolean;
@@ -181,18 +183,18 @@ export const EditServerForm = ({ isUpdate, onCancel, password, server }: EditSer
                 message: t('form.updateServer.title'),
             });
 
-            // Handle password saving in local settings
-            if (localSettings) {
+            // Handle password saving in protected credential vault
+            if (canSaveServerPassword()) {
                 if (canSkipAuth) {
                     // If we skipped auth, only update savePassword preference
                     // Don't change the actual saved password
                     if (!values.savePassword) {
-                        localSettings.passwordRemove(server.id);
+                        await removeServerPassword(server.id);
                     }
                 } else {
                     // If we authenticated, update password if savePassword is enabled
                     if (values.savePassword && passwordProvided) {
-                        const saved = await localSettings.passwordSet(values.password, server.id);
+                        const saved = await saveServerPassword(server.id, values.password);
                         if (!saved) {
                             toast.error({
                                 message: t('form.addServer.error', {
@@ -201,7 +203,7 @@ export const EditServerForm = ({ isUpdate, onCancel, password, server }: EditSer
                             });
                         }
                     } else if (!values.savePassword) {
-                        localSettings.passwordRemove(server.id);
+                        await removeServerPassword(server.id);
                     }
                 }
             }
@@ -273,7 +275,7 @@ export const EditServerForm = ({ isUpdate, onCancel, password, server }: EditSer
                     })}
                     {...form.getInputProps('password')}
                 />
-                {localSettings && isNavidrome && (
+                {canSaveServerPassword() && isNavidrome && (
                     <Checkbox
                         label={t('form.addServer.input', {
                             context: 'savePassword',

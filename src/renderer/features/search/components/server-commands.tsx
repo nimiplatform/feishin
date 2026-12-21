@@ -1,4 +1,5 @@
 import { openModal } from '@mantine/modals';
+import { useQueryClient } from '@tanstack/react-query';
 import { Dispatch, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
@@ -6,8 +7,9 @@ import { useNavigate } from 'react-router';
 import { isServerLock } from '/@/renderer/features/action-required/utils/window-properties';
 import { Command, CommandPalettePages } from '/@/renderer/features/search/components/command';
 import { ServerList } from '/@/renderer/features/servers/components/server-list';
+import { switchActiveMusicServer } from '/@/renderer/nimi/server-session';
 import { AppRoute } from '/@/renderer/router/routes';
-import { useAuthStoreActions, useServerList } from '/@/renderer/store';
+import { useServerList } from '/@/renderer/store';
 import { ServerListItemWithCredential } from '/@/shared/types/domain-types';
 
 interface ServerCommandsProps {
@@ -20,7 +22,7 @@ export const ServerCommands = ({ handleClose, setPages, setQuery }: ServerComman
     const { t } = useTranslation();
     const serverList = useServerList();
     const navigate = useNavigate();
-    const { setCurrentServer } = useAuthStoreActions();
+    const queryClient = useQueryClient();
 
     const handleManageServersModal = useCallback(() => {
         openModal({
@@ -35,12 +37,12 @@ export const ServerCommands = ({ handleClose, setPages, setQuery }: ServerComman
     const handleSelectServer = useCallback(
         (server: ServerListItemWithCredential) => {
             navigate(AppRoute.HOME);
-            setCurrentServer(server);
+            void switchActiveMusicServer(server, { queryClient });
             handleClose();
             setQuery('');
             setPages([CommandPalettePages.HOME]);
         },
-        [handleClose, navigate, setCurrentServer, setPages, setQuery],
+        [handleClose, navigate, queryClient, setPages, setQuery],
     );
 
     return (

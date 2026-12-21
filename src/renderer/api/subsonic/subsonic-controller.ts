@@ -39,6 +39,7 @@ import {
     LibraryItem,
     PlaylistListSort,
     ReplaceApiClientProps,
+    ServerListItemWithCredential,
     ServerType,
     Song,
     SongListSort,
@@ -246,8 +247,9 @@ function appendTranscodeParams(url: string, format?: string, bitrate?: number) {
 }
 
 function buildGetTranscodeStreamUrl(
-    server: null | undefined | { credential?: string; url?: string },
+    server: null | ServerListItemWithCredential | undefined,
     args: {
+        forRenderer?: boolean;
         mediaId: string;
         mediaType: 'podcast' | 'song';
         offset: number;
@@ -263,7 +265,9 @@ function buildGetTranscodeStreamUrl(
         v: '1.13.0',
     });
 
-    const resolvedBaseUrl = toProxiedMusicServerUrl(server?.url) ?? server?.url;
+    const resolvedBaseUrl = args.forRenderer
+        ? (getServerUrl(server) ?? server?.url)
+        : (getProxiedServerUrl(server) ?? toProxiedMusicServerUrl(server?.url) ?? server?.url);
     return `${resolvedBaseUrl}/rest/getTranscodeStream.view?${params.toString()}&${server?.credential}`;
 }
 
@@ -1975,8 +1979,16 @@ export const SubsonicController: InternalControllerEndpoint = {
     },
     getStreamUrl: async ({ apiClientProps, query }) => {
         const { server } = apiClientProps;
-        const { bitrate, format, id, mediaType = 'song', skipAutoTranscode, transcode } = query;
-        const resolvedBaseUrl = getProxiedServerUrl(server);
+        const {
+            bitrate,
+            format,
+            forRenderer,
+            id,
+            mediaType = 'song',
+            skipAutoTranscode,
+            transcode,
+        } = query;
+        const resolvedBaseUrl = forRenderer ? getServerUrl(server) : getProxiedServerUrl(server);
 
         const streamUrl = `${resolvedBaseUrl}/rest/stream.view?id=${id}&v=1.13.0&c=Feishin&${server?.credential}`;
 
@@ -2049,6 +2061,7 @@ export const SubsonicController: InternalControllerEndpoint = {
             }
 
             const transcodeStreamUrl = buildGetTranscodeStreamUrl(server, {
+                forRenderer,
                 mediaId: String(id),
                 mediaType: (mediaType ?? 'song') as 'podcast' | 'song',
                 offset: 0,

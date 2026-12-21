@@ -1,5 +1,5 @@
 import { closeAllModals, openModal } from '@mantine/modals';
-import isElectron from 'is-electron';
+import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 
@@ -10,8 +10,10 @@ import NavidromeLogo from '/@/renderer/features/servers/assets/navidrome.png';
 import OpenSubsonicLogo from '/@/renderer/features/servers/assets/opensubsonic.png';
 import { AddServerForm } from '/@/renderer/features/servers/components/add-server-form';
 import { EditServerForm } from '/@/renderer/features/servers/components/edit-server-form';
+import { canSaveServerPassword, getServerPassword } from '/@/renderer/nimi/credential-vault';
+import { switchActiveMusicServer } from '/@/renderer/nimi/server-session';
 import { AppRoute } from '/@/renderer/router/routes';
-import { useAuthStoreActions, useCurrentServer, useServerList } from '/@/renderer/store';
+import { useCurrentServer, useServerList } from '/@/renderer/store';
 import { Button } from '/@/shared/components/button/button';
 import { Divider } from '/@/shared/components/divider/divider';
 import { Group } from '/@/shared/components/group/group';
@@ -24,8 +26,6 @@ import {
     ServerListItemWithCredential,
     ServerType,
 } from '/@/shared/types/domain-types';
-
-const localSettings = isElectron() ? window.api.localSettings : null;
 
 export const ServerRequired = () => {
     const serverList = useServerList();
@@ -52,21 +52,21 @@ export const ServerRequired = () => {
 function ServerSelector() {
     const { t } = useTranslation();
     const navigate = useNavigate();
+    const queryClient = useQueryClient();
     const serverList = useServerList();
     const currentServer = useCurrentServer();
-    const { setCurrentServer } = useAuthStoreActions();
 
-    const handleSetCurrentServer = (server: ServerListItemWithCredential) => {
+    const handleSetCurrentServer = async (server: ServerListItemWithCredential) => {
         navigate(AppRoute.HOME);
-        setCurrentServer(server);
+        await switchActiveMusicServer(server, { queryClient });
     };
 
     const handleCredentialsModal = async (server: ServerListItem) => {
         let password: null | string = null;
 
         try {
-            if (localSettings && server.savePassword) {
-                password = await localSettings.passwordGet(server.id);
+            if (canSaveServerPassword() && server.savePassword) {
+                password = await getServerPassword(server.id);
             }
         } catch (error) {
             console.error(error);

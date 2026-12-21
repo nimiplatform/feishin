@@ -1,6 +1,5 @@
 import { closeAllModals, openModal } from '@mantine/modals';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import isElectron from 'is-electron';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 
@@ -13,6 +12,11 @@ import { EditServerForm } from '/@/renderer/features/servers/components/edit-ser
 import { ServerList } from '/@/renderer/features/servers/components/server-list';
 import { sharedQueries } from '/@/renderer/features/shared/api/shared-api';
 import { startScanWatch, useScanStatus } from '/@/renderer/features/shared/hooks/use-scan-status';
+import { canSaveServerPassword, getServerPassword } from '/@/renderer/nimi/credential-vault';
+import {
+    disconnectActiveMusicServer,
+    switchActiveMusicServer,
+} from '/@/renderer/nimi/server-session';
 import { AppRoute } from '/@/renderer/router/routes';
 import { useAuthStoreActions, useCurrentServer, useServerList } from '/@/renderer/store';
 import { hasFeature } from '/@/shared/api/utils';
@@ -26,15 +30,14 @@ import {
 } from '/@/shared/types/domain-types';
 import { ServerFeature } from '/@/shared/types/features-types';
 
-const localSettings = isElectron() ? window.api.localSettings : null;
-
 export const ServerSelectorItems = () => {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const currentServer = useCurrentServer();
     const serverList = useServerList();
-    const { logout, setCurrentServer, setMusicFolderId } = useAuthStoreActions();
+    const { setMusicFolderId } = useAuthStoreActions();
     const { isScanning, isWatching } = useScanStatus();
+    const queryClient = useQueryClient();
 
     const { data: musicFolders } = useQuery(
         currentServer
@@ -42,18 +45,20 @@ export const ServerSelectorItems = () => {
             : { enabled: false, queryKey: ['disabled'] },
     );
 
-    const handleSetCurrentServer = (server: ServerListItemWithCredential) => {
+    const handleSetCurrentServer = async (server: ServerListItemWithCredential) => {
         navigate(AppRoute.HOME);
-        setCurrentServer(server);
-        setMusicFolderId(undefined);
+        await switchActiveMusicServer(server, {
+            clearMusicFolder: true,
+            queryClient,
+        });
     };
 
     const handleCredentialsModal = async (server: ServerListItem) => {
         let password: null | string = null;
 
         try {
-            if (localSettings && server.savePassword) {
-                password = await localSettings.passwordGet(server.id);
+            if (canSaveServerPassword() && server.savePassword) {
+                password = await getServerPassword(server.id);
             }
         } catch (error) {
             console.error(error);
@@ -74,8 +79,6 @@ export const ServerSelectorItems = () => {
     };
 
     const supportsMultiSelect = hasFeature(currentServer, ServerFeature.MUSIC_FOLDER_MULTISELECT);
-
-    const queryClient = useQueryClient();
 
     const handleToggleMusicFolder = (musicFolderId: string) => {
         if (supportsMultiSelect) {
@@ -127,18 +130,10 @@ export const ServerSelectorItems = () => {
     };
 
     const handleLogout = async () => {
-        const serverId = currentServer.id;
-
-        // Cancel in-flight requests before clearing credentials so they don't
-        // retry/refetch with an empty token and surface auth error toasts.
-        await queryClient.cancelQueries();
-        localSettings?.passwordRemove(serverId);
-        logout();
-
-        // Defer cache clear until after authenticated routes unmount.
-        setTimeout(() => {
-            queryClient.clear();
-        }, 0);
+        await disconnectActiveMusicServer({
+            queryClient,
+            serverId: currentServer.id,
+        });
     };
 
     const handleRescanLibrary = async () => {

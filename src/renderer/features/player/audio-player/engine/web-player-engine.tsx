@@ -20,6 +20,7 @@ export interface WebPlayerEngineHandle extends AudioPlayer {
 }
 
 interface WebPlayerEngineProps {
+    audioDeviceId?: null | string;
     isMuted: boolean;
     isTransitioning: boolean;
     loopPlayer1: boolean;
@@ -60,6 +61,7 @@ const EMPTY_SOURCE =
 
 export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
     const {
+        audioDeviceId,
         isMuted,
         isTransitioning,
         loopPlayer1,
@@ -285,6 +287,35 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
         }
     }, [isTransitioning, playerNum, playerStatus, pauseBothPlayers]);
 
+    const applySinkId = useCallback(
+        (player: unknown) => {
+            if (audioDeviceId === undefined) {
+                return;
+            }
+            if (
+                player &&
+                player instanceof HTMLAudioElement &&
+                'setSinkId' in player &&
+                typeof (player as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> })
+                    .setSinkId === 'function'
+            ) {
+                const sinkId = !audioDeviceId || audioDeviceId === 'default' ? '' : audioDeviceId;
+                void (player as HTMLAudioElement & { setSinkId: (id: string) => Promise<void> })
+                    .setSinkId(sinkId)
+                    .catch(() => undefined);
+            }
+        },
+        [audioDeviceId],
+    );
+
+    useEffect(() => {
+        if (audioDeviceId === undefined || isLoading) {
+            return;
+        }
+        applySinkId(player1Ref.current?.getInternalPlayer());
+        applySinkId(player2Ref.current?.getInternalPlayer());
+    }, [applySinkId, audioDeviceId, isLoading]);
+
     useEffect(() => {
         const player1 = player1Ref.current?.getInternalPlayer();
         if (player1 && player1 instanceof HTMLAudioElement) {
@@ -301,10 +332,11 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
             const internal = player.getInternalPlayer();
             if (internal && internal instanceof HTMLAudioElement) {
                 internal.preservesPitch = preservesPitch;
+                applySinkId(internal);
             }
             onStartedPlayer1(player);
         },
-        [onStartedPlayer1, preservesPitch],
+        [applySinkId, onStartedPlayer1, preservesPitch],
     );
 
     const handleOnReadyPlayer2 = useCallback(
@@ -312,10 +344,11 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
             const internal = player.getInternalPlayer();
             if (internal && internal instanceof HTMLAudioElement) {
                 internal.preservesPitch = preservesPitch;
+                applySinkId(internal);
             }
             onStartedPlayer2(player);
         },
-        [onStartedPlayer2, preservesPitch],
+        [applySinkId, onStartedPlayer2, preservesPitch],
     );
 
     if (isLoading || !ReactPlayerComponent) {

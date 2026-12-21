@@ -1,5 +1,4 @@
 import clsx from 'clsx';
-import isElectron from 'is-electron';
 
 import styles from './default-layout.module.css';
 
@@ -8,12 +7,18 @@ import { MainContent } from '/@/renderer/layouts/default-layout/main-content';
 import { PlayerBar } from '/@/renderer/layouts/default-layout/player-bar';
 import { WindowBar } from '/@/renderer/layouts/window-bar';
 import { useSettingsStore, useWindowBarStyle } from '/@/renderer/store/settings.store';
+import { hasDlnaCasting, hasMpvPlayback } from '/@/renderer/utils/host-capabilities';
 import { Platform, PlayerType } from '/@/shared/types/types';
 
-// MPV and DLNA need the desktop app; the web and jukebox players also work in a browser
-const WEB_PLAYBACK_TYPES = [PlayerType.WEB, PlayerType.JUKEBOX];
+// Restrict playback engine to capabilities genuinely available on this host.
+const currentPlaybackType = useSettingsStore.getState().playback.type;
+const isPlaybackTypeSupported =
+    currentPlaybackType === PlayerType.WEB ||
+    currentPlaybackType === PlayerType.JUKEBOX ||
+    (currentPlaybackType === PlayerType.LOCAL && hasMpvPlayback()) ||
+    (currentPlaybackType === PlayerType.DLNA && hasDlnaCasting());
 
-if (!isElectron() && !WEB_PLAYBACK_TYPES.includes(useSettingsStore.getState().playback.type)) {
+if (!isPlaybackTypeSupported) {
     useSettingsStore.getState().actions.setSettings({
         playback: {
             type: PlayerType.WEB,

@@ -2,7 +2,6 @@ schema_version: 2
 manifest_role: submitted-input
 profile: standalone
 app_id: io.github.nimiplatform.feishin
-public_slug: feishin
 carriers:
   - native
 surface_tone: auto
@@ -36,6 +35,9 @@ storage_policy:
       expected_size_band: A few MB to tens of MB depending on cached lyrics and local curations
     - path_pattern: Electron userData in the local OS user / Nimi host installation profile (feishin-music-proxy-allowlist.json)
       purpose: Machine-local allowlist of user-configured HTTP/HTTPS music server origins permitted through Feishin's local music proxy
+      expected_size_band: Less than 64 KiB
+    - path_pattern: Electron userData in the local OS user / Nimi host installation profile (feishin-server-credentials.enc.json)
+      purpose: OS-encrypted (Electron safeStorage) music server tokens and optional saved passwords; omitted completely when OS encryption is unavailable (session-only memory instead)
       expected_size_band: Less than 64 KiB
 local_development:
   electron:

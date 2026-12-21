@@ -1,4 +1,3 @@
-import isElectron from 'is-electron';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -17,6 +16,11 @@ import {
     useSettingsStoreActions,
 } from '/@/renderer/store';
 import { useTimestampStoreBase } from '/@/renderer/store/timestamp.store';
+import {
+    getDlnaPlayer,
+    getDlnaPlayerListener,
+    hasDlnaCasting,
+} from '/@/renderer/utils/host-capabilities';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Button } from '/@/shared/components/button/button';
 import { Group } from '/@/shared/components/group/group';
@@ -28,8 +32,8 @@ import { Text } from '/@/shared/components/text/text';
 import { toast } from '/@/shared/components/toast/toast';
 import { PlayerStatus, PlayerType } from '/@/shared/types/types';
 
-const dlnaPlayer = isElectron() ? window.api.dlnaPlayer : null;
-const dlnaPlayerListener = isElectron() ? window.api.dlnaPlayerListener : null;
+const dlnaPlayer = getDlnaPlayer();
+const dlnaPlayerListener = getDlnaPlayerListener();
 
 type Screen = 'connected' | 'connecting' | 'expand-group' | 'group' | 'group-build' | 'idle';
 
@@ -360,7 +364,7 @@ export const DlnaCastButton = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    if (!isElectron()) return null;
+    if (!hasDlnaCasting()) return null;
 
     const expandGroupDevices = devices.filter(
         (d) =>

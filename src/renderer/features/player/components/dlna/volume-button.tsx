@@ -16,6 +16,7 @@ import {
     useVolumeWheelStep,
     useVolumeWidth,
 } from '/@/renderer/store';
+import { getDlnaPlayer, getDlnaPlayerListener } from '/@/renderer/utils/host-capabilities';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Paper } from '/@/shared/components/paper/paper';
 import { Text } from '/@/shared/components/text/text';
@@ -23,8 +24,8 @@ import { useMediaQuery } from '/@/shared/hooks/use-media-query';
 import { useThrottledCallback } from '/@/shared/hooks/use-throttled-callback';
 import { useThrottledValue } from '/@/shared/hooks/use-throttled-value';
 
-const dlnaPlayer = isElectron() ? window.api.dlnaPlayer : null;
-const dlnaPlayerListener = isElectron() ? window.api.dlnaPlayerListener : null;
+const dlnaPlayer = getDlnaPlayer();
+const dlnaPlayerListener = getDlnaPlayerListener();
 const ipc = isElectron() ? window.api.ipc : null;
 
 interface DlnaGroupMember {
@@ -202,7 +203,11 @@ export const DlnaVolumeButton = () => {
 
     const handleMuteToggle = useCallback((deviceId: string, nextMuted: boolean) => {
         setMemberMutes((current) => ({ ...current, [deviceId]: nextMuted }));
-        ipc?.send('dlna-group-member-mute', { deviceId, muted: nextMuted });
+        if (dlnaPlayer) {
+            dlnaPlayer.setGroupMemberMute(deviceId, nextMuted);
+        } else {
+            ipc?.send('dlna-group-member-mute', { deviceId, muted: nextMuted });
+        }
     }, []);
 
     const handleMemberVolume = useCallback((deviceId: string, nextVolume: number) => {
@@ -296,10 +301,17 @@ export const DlnaVolumeButton = () => {
                             if (showGroupVolumePanel && !isShiftDown) {
                                 const nextMutes = Object.fromEntries(
                                     nonCoordinators.map((member) => {
-                                        ipc?.send('dlna-group-member-mute', {
-                                            deviceId: member.device.id,
-                                            muted: nextMuted,
-                                        });
+                                        if (dlnaPlayer) {
+                                            dlnaPlayer.setGroupMemberMute(
+                                                member.device.id,
+                                                nextMuted,
+                                            );
+                                        } else {
+                                            ipc?.send('dlna-group-member-mute', {
+                                                deviceId: member.device.id,
+                                                muted: nextMuted,
+                                            });
+                                        }
                                         return [member.device.id, nextMuted];
                                     }),
                                 );

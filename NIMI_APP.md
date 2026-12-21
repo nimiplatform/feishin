@@ -28,14 +28,15 @@ Feishin separates direct music streaming from Nimi cross-app library actions:
 
 ## Data handling, storage, and account isolation
 
-- Under `app-owned-os-storage`, your configured music server list, playback preferences, cached lyrics (`localStorage` and IndexedDB), local AI Music Studio drafts, and the authorized music-server origin allowlist (`feishin-music-proxy-allowlist.json`) are stored inside Electron `userData` for **this PC's local OS user and Nimi host installation profile** - they are **not** isolated per Nimi account.
-- Signing out of or switching a Nimi account resets the renderer's active Nimi AI / Integration session and clears in-memory Nimi sync state, while your machine-local music server connections and player settings remain on this PC.
+- Under `app-owned-os-storage`, your configured music server metadata, playback preferences, cached lyrics (`localStorage` and IndexedDB), local AI Music Studio drafts, and the active music-server origin allowlist (`feishin-music-proxy-allowlist.json`) are stored inside Electron `userData` for **this PC's local OS user and Nimi host installation profile** - they are **not** isolated per Nimi account.
+- Music server tokens and optional saved passwords are encrypted via OS-backed Electron `safeStorage` (`feishin-server-credentials.enc.json`) and are never written to `localStorage` or disk in plaintext. If OS credential encryption is unavailable on the device, server sessions remain in session-only memory and require signing in again after restart.
+- When Nimi Runtime invalidates the session (such as signing out, switching a Nimi account, or a Runtime session reset), Feishin resets the renderer window to clear account-scoped Nimi state while preserving your machine-local music server settings and `safeStorage`-backed (or in-memory session-only) music server credentials in the main process. Disconnecting a music server clears that server's stored credentials, query cache, and proxy origin without disturbing your Nimi session.
 - When you explicitly click **Save to Storage** or **Load from Storage** in AI Music Studio, only your saved curations, liner notes, and non-secret server bookmarks (server name, type, and URL - never passwords or session tokens) are synced to Nimi Runtime storage (`feishin/v1/studio.json`) under your connected Nimi account.
 - Upstream analytics scripts and automatic GitHub update checks are disabled in this Nimi build.
 
 ## Limitations
 
-- Audio playback uses the built-in Web / Web Audio and Jukebox engines; external local MPV binaries and Discord Rich Presence are not bundled.
+- Audio playback uses the built-in Web / Web Audio engine (with OS audio output device selection), Jukebox mode, and native LAN DLNA casting; external local MPV binaries, FFmpeg DLNA speed transcoding, and Discord Rich Presence are not bundled.
 
 ## Help and source
 

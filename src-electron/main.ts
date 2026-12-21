@@ -1,10 +1,24 @@
 import { configureNimiElectronAppHostProfile } from '@nimiplatform/kit/shell/electron/host-profile';
-import { app, BrowserWindow, ipcMain, Menu, net, protocol, session, webContents } from 'electron';
+import {
+    app,
+    BrowserWindow,
+    ipcMain,
+    type IpcMainEvent,
+    type IpcMainInvokeEvent,
+    Menu,
+    net,
+    protocol,
+    safeStorage,
+    session,
+    webContents,
+} from 'electron';
 import { existsSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { MusicServerCredentialStore } from './credential-store.js';
+import { registerFeishinDlnaBridge } from './dlna-bridge.js';
 import {
     handleMusicProxyRequest,
     isMusicProxyPathname,
@@ -35,6 +49,7 @@ const {
 const APP_ID = 'io.github.nimiplatform.feishin';
 const NATIVE_BUNDLE_IDENTIFIER = 'ai.nimi.apps.io.github.nimiplatform.feishin';
 const ALLOWLIST_FILENAME = 'feishin-music-proxy-allowlist.json';
+const CREDENTIAL_STORE_FILENAME = 'feishin-server-credentials.enc.json';
 const IS_PRODUCTION_BUNDLE =
     typeof __NIMI_ELECTRON_PRODUCTION__ !== 'undefined' && __NIMI_ELECTRON_PRODUCTION__;
 
@@ -61,6 +76,8 @@ const allowedRendererUrls = [rendererUrl];
 let resettingRenderer = false;
 let quitting = false;
 let allowlist: MusicServerOriginAllowlist | undefined;
+let credentialStore: MusicServerCredentialStore | undefined;
+let dlnaBridge: ReturnType<typeof registerFeishinDlnaBridge> | undefined;
 
 app.setName('Feishin');
 if (process.platform === 'win32') {
@@ -83,7 +100,7 @@ const chromeHost = createNimiElectronAppChromeHost({
 
 protocol.registerSchemesAsPrivileged([NIMI_ELECTRON_APP_ASSET_PROTOCOL_REGISTRATION]);
 
-function assertAllowedIpcSender(event: Electron.IpcMainInvokeEvent): void {
+function assertAllowedIpcSender(event: IpcMainEvent | IpcMainInvokeEvent): void {
     const senderUrl = event.senderFrame?.url || event.sender.getURL();
     if (!isAllowedElectronRendererUrl(senderUrl, allowedRendererUrls)) {
         throw new Error('Unauthorized renderer origin.');
@@ -100,6 +117,17 @@ void app.whenReady().then(async () => {
     );
     await allowlist.load();
 
+    credentialStore = new MusicServerCredentialStore(
+        path.join(app.getPath('userData'), CREDENTIAL_STORE_FILENAME),
+        safeStorage,
+    );
+    await credentialStore.load();
+
+    dlnaBridge = registerFeishinDlnaBridge({
+        assertAllowedSender: assertAllowedIpcSender,
+        ipcMain,
+    });
+
     registerNimiElectronAppBridge({
         allowedRendererUrls,
         appId: APP_ID,
@@ -110,8 +138,95 @@ void app.whenReady().then(async () => {
         },
         chromeHost,
         ipcMain,
-        onSessionInvalidated: resetAccountScopedRenderer,
+        onSessionInvalidated: handleNimiSessionInvalidated,
     });
+
+    ipcMain.handle('feishin:credentials-status', (event) => {
+        assertAllowedIpcSender(event);
+        if (!credentialStore) {
+            throw new Error('Credential store is not initialized.');
+        }
+        return credentialStore.getStatus();
+    });
+
+    ipcMain.handle('feishin:credentials-load-all', (event) => {
+        assertAllowedIpcSender(event);
+        if (!credentialStore) {
+            throw new Error('Credential store is not initialized.');
+        }
+        return credentialStore.getAllHydratedCredentials();
+    });
+
+    ipcMain.handle(
+        'feishin:credentials-set',
+        async (
+            event,
+            payload: {
+                credential?: unknown;
+                ndCredential?: unknown;
+                password?: unknown;
+                serverId?: unknown;
+            },
+        ) => {
+            assertAllowedIpcSender(event);
+            if (!credentialStore) {
+                throw new Error('Credential store is not initialized.');
+            }
+            const serverId = typeof payload?.serverId === 'string' ? payload.serverId : '';
+            const patch: {
+                credential?: null | string;
+                ndCredential?: null | string;
+                password?: null | string;
+            } = {};
+            if (payload && 'credential' in payload) {
+                patch.credential =
+                    typeof payload.credential === 'string' ? payload.credential : null;
+            }
+            if (payload && 'ndCredential' in payload) {
+                patch.ndCredential =
+                    typeof payload.ndCredential === 'string' ? payload.ndCredential : null;
+            }
+            if (payload && 'password' in payload) {
+                patch.password = typeof payload.password === 'string' ? payload.password : null;
+            }
+            return credentialStore.setServerCredentials(serverId, patch);
+        },
+    );
+
+    ipcMain.handle('feishin:credentials-get-password', (event, payload: { serverId?: unknown }) => {
+        assertAllowedIpcSender(event);
+        if (!credentialStore) {
+            throw new Error('Credential store is not initialized.');
+        }
+        const serverId = typeof payload?.serverId === 'string' ? payload.serverId : '';
+        return credentialStore.getPassword(serverId);
+    });
+
+    ipcMain.handle(
+        'feishin:credentials-clear-password',
+        async (event, payload: { serverId?: unknown }) => {
+            assertAllowedIpcSender(event);
+            if (!credentialStore) {
+                throw new Error('Credential store is not initialized.');
+            }
+            const serverId = typeof payload?.serverId === 'string' ? payload.serverId : '';
+            await credentialStore.clearPassword(serverId);
+            return { ok: true };
+        },
+    );
+
+    ipcMain.handle(
+        'feishin:credentials-clear-server',
+        async (event, payload: { serverId?: unknown }) => {
+            assertAllowedIpcSender(event);
+            if (!credentialStore) {
+                throw new Error('Credential store is not initialized.');
+            }
+            const serverId = typeof payload?.serverId === 'string' ? payload.serverId : '';
+            await credentialStore.clearServer(serverId);
+            return { ok: true };
+        },
+    );
 
     ipcMain.handle(
         'feishin:allow-music-server-origin',
@@ -213,6 +328,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
     quitting = true;
+    dlnaBridge?.dispose();
 });
 
 async function createMainWindow(): Promise<void> {
@@ -248,6 +364,26 @@ async function createMainWindow(): Promise<void> {
             throw error;
         }
     }
+}
+
+// Handles Kit 0.27 onSessionInvalidated unconditionally without relying on cause.retryable
+// to retain an authenticated Nimi workspace. Main-process MusicServerCredentialStore preserves
+// both safeStorage-encrypted and session-only music server credentials across renderer reset.
+function handleNimiSessionInvalidated(cause?: { readonly reasonCode?: string }): void {
+    const windows = BrowserWindow.getAllWindows();
+    if (quitting || windows.length === 0) {
+        return;
+    }
+
+    for (const win of windows) {
+        if (!win.isDestroyed()) {
+            win.webContents.send('feishin:nimi-session-invalidated', {
+                reasonCode: cause?.reasonCode ?? 'session-invalid',
+            });
+        }
+    }
+
+    resetAccountScopedRenderer();
 }
 
 function readDevelopmentRendererUrl(): string {
@@ -290,8 +426,6 @@ function readDevelopmentRendererUrl(): string {
     return parsed.origin;
 }
 
-// Resets only the renderer's Nimi AI / Integration session; machine-local
-// app-owned-os-storage userData (saved music servers, lyrics cache, preferences) stays on this PC.
 function resetAccountScopedRenderer(): void {
     const windows = BrowserWindow.getAllWindows();
     if (quitting || windows.length === 0) {

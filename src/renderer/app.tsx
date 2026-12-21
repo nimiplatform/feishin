@@ -18,6 +18,8 @@ import { useNativeMenuSync } from '/@/renderer/hooks/use-native-menu-sync';
 import { useSyncSettingsToMain } from '/@/renderer/hooks/use-sync-settings-to-main';
 import { AppRouter } from '/@/renderer/router/app-router';
 import {
+    useAuthStoreActions,
+    useCredentialsHydrated,
     useCssSettings,
     useHotkeySettings,
     useLanguage,
@@ -50,6 +52,14 @@ export const App = () => {
     // registry) before the first render of ThemedApp, otherwise a user whose
     // selected theme is a custom one would flash the default theme first.
     const [customThemesReady, setCustomThemesReady] = useState(!isElectron());
+    const credentialsHydrated = useCredentialsHydrated();
+    const { hydrateServerCredentials } = useAuthStoreActions();
+
+    useEffect(() => {
+        void hydrateServerCredentials().catch((error) =>
+            console.error('Failed to hydrate server credentials', error),
+        );
+    }, [hydrateServerCredentials]);
 
     useEffect(() => {
         if (!isElectron()) return;
@@ -59,7 +69,7 @@ export const App = () => {
             .finally(() => setCustomThemesReady(true));
     }, []);
 
-    if (!customThemesReady) {
+    if (!customThemesReady || !credentialsHydrated) {
         return null;
     }
 

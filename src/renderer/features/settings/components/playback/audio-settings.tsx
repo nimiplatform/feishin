@@ -15,6 +15,10 @@ import {
     usePlaybackType,
     useSettingsStoreActions,
 } from '/@/renderer/store/settings.store';
+import {
+    hasMpvPlayback,
+    supportsAudioOutputDeviceSelection,
+} from '/@/renderer/utils/host-capabilities';
 import { logger } from '/@/renderer/utils/logger';
 import { hasFeature } from '/@/shared/api/utils';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
@@ -61,43 +65,89 @@ export const useAudioDevices = (playbackType: PlayerType) => {
     const mpvInitialized = useMpvInitialized();
 
     useEffect(() => {
-        const fetchAudioDevices = async () => {
-            if (!isElectron()) {
-                return;
-            }
+        let cancelled = false;
 
+        const fetchAudioDevices = async () => {
             if (playbackType === PlayerType.WEB) {
+                if (!supportsAudioOutputDeviceSelection()) {
+                    if (!cancelled) {
+                        setAudioDevices([]);
+                    }
+                    return;
+                }
                 getAudioDevices()
                     .then((dev) => {
+                        if (cancelled) {
+                            return;
+                        }
                         const uniqueDevices = dev.filter(
                             (d, index, self) =>
                                 index === self.findIndex((t) => t.deviceId === d.deviceId),
                         );
                         setAudioDevices(
-                            uniqueDevices.map((d) => ({ label: d.label, value: d.deviceId })),
+                            uniqueDevices.map((d, index) => ({
+                                label:
+                                    d.label ||
+                                    (d.deviceId === 'default'
+                                        ? t('setting.audioDeviceDefault', {
+                                              defaultValue: 'System default',
+                                          })
+                                        : `Audio Output ${index + 1}`),
+                                value: d.deviceId,
+                            })),
                         );
                     })
-                    .catch(() =>
-                        toast.error({
-                            message: t('error.audioDeviceFetchError'),
-                        }),
-                    );
-            } else if (playbackType === PlayerType.LOCAL && mpvPlayer && mpvInitialized) {
+                    .catch(() => {
+                        if (!cancelled) {
+                            toast.error({
+                                message: t('error.audioDeviceFetchError'),
+                            });
+                        }
+                    });
+            } else if (
+                playbackType === PlayerType.LOCAL &&
+                hasMpvPlayback() &&
+                mpvPlayer &&
+                mpvInitialized
+            ) {
                 try {
                     const devices = await getMpvAudioDevices();
+                    if (cancelled) {
+                        return;
+                    }
                     const uniqueDevices = devices.filter(
                         (d, index, self) => index === self.findIndex((t) => t.value === d.value),
                     );
                     setAudioDevices(uniqueDevices);
                 } catch {
-                    toast.error({
-                        message: t('error.audioDeviceFetchError'),
-                    });
+                    if (!cancelled) {
+                        toast.error({
+                            message: t('error.audioDeviceFetchError'),
+                        });
+                    }
                 }
+            } else if (!cancelled) {
+                setAudioDevices([]);
             }
         };
 
-        fetchAudioDevices();
+        void fetchAudioDevices();
+
+        const mediaDevices =
+            playbackType === PlayerType.WEB &&
+            supportsAudioOutputDeviceSelection() &&
+            typeof navigator !== 'undefined'
+                ? navigator.mediaDevices
+                : null;
+        const handleDeviceChange = () => {
+            void fetchAudioDevices();
+        };
+        mediaDevices?.addEventListener?.('devicechange', handleDeviceChange);
+
+        return () => {
+            cancelled = true;
+            mediaDevices?.removeEventListener?.('devicechange', handleDeviceChange);
+        };
     }, [mpvInitialized, playbackType]);
 
     return audioDevices;
@@ -120,11 +170,14 @@ export const AudioSettings = memo(() => {
     const audioDeviceId =
         playbackType === PlayerType.LOCAL ? settings.mpvAudioDeviceId : settings.audioDeviceId;
     const isCasting = settings.type === PlayerType.DLNA;
+    const mpvSupported = hasMpvPlayback();
+    const audioOutputSelectionSupported =
+        playbackType === PlayerType.LOCAL ? mpvSupported : supportsAudioOutputDeviceSelection();
 
     // Dynamically build the options for the dropdown
     const selectData = [
         {
-            disabled: !isElectron(),
+            disabled: !mpvSupported,
             label: 'MPV',
             value: PlayerType.LOCAL,
         },
@@ -167,7 +220,7 @@ export const AudioSettings = memo(() => {
                 </Group>
             ),
             description: t('setting.audioPlayer', { context: 'description' }),
-            isHidden: !isElectron() && !isJukeboxSupported,
+            isHidden: !mpvSupported && !isJukeboxSupported,
             note: status === PlayerStatus.PLAYING ? t('common.playerMustBePaused') : undefined,
             title: t('setting.audioPlayer'),
         },
@@ -176,7 +229,7 @@ export const AudioSettings = memo(() => {
                 <Select
                     clearable
                     data={audioDevices}
-                    disabled={!isElectron()}
+                    disabled={!audioOutputSelectionSupported}
                     onChange={(e) =>
                         setSettings({
                             playback:
@@ -189,7 +242,7 @@ export const AudioSettings = memo(() => {
                 />
             ),
             description: t('setting.audioDevice', { context: 'description' }),
-            isHidden: !isElectron(),
+            isHidden: !audioOutputSelectionSupported,
             title: t('setting.audioDevice'),
         },
         {

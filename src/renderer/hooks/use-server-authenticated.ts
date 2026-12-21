@@ -1,5 +1,4 @@
 import { isAxiosError } from 'axios';
-import isElectron from 'is-electron';
 import debounce from 'lodash/debounce';
 import isEqual from 'lodash/isEqual';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -7,13 +6,17 @@ import { useNavigate } from 'react-router';
 
 import { api } from '/@/renderer/api';
 import { controller } from '/@/renderer/api/controller';
+import {
+    canSaveServerPassword,
+    getServerPassword,
+    removeServerPassword,
+} from '/@/renderer/nimi/credential-vault';
+import { syncConfiguredMusicServerOrigins } from '/@/renderer/nimi/music-proxy-client';
 import { AppRoute } from '/@/renderer/router/routes';
 import { getServerById, useAuthStoreActions, useCurrentServerId } from '/@/renderer/store';
 import { logger } from '/@/renderer/utils/logger';
 import { toast } from '/@/shared/components/toast/toast';
 import { AuthState } from '/@/shared/types/types';
-
-const localSettings = isElectron() ? window.api.localSettings : null;
 
 const MIN_AUTH_DELAY_MS = 1000;
 const MAX_NETWORK_RETRIES = 1;
@@ -64,6 +67,9 @@ export const useServerAuthenticated = () => {
                 if (!userId) {
                     throw new Error('No user ID or username available');
                 }
+
+                // Ensure the music proxy allowlist is locked to this server before validating credentials.
+                await syncConfiguredMusicServerOrigins([serverWithAuth]).catch(() => undefined);
 
                 // First, try getUserInfo to check if current credentials are still valid
                 logger.info('Authenticating server', {
@@ -153,8 +159,12 @@ export const useServerAuthenticated = () => {
                         getUserInfoError?.message?.toLowerCase().includes('unauthorized');
 
                     // Only reauthenticate if it's a forbidden error AND password is saved
-                    if (isForbiddenError && serverWithAuth.savePassword && localSettings) {
-                        const password = await localSettings.passwordGet(serverWithAuth.id);
+                    if (
+                        isForbiddenError &&
+                        serverWithAuth.savePassword &&
+                        canSaveServerPassword()
+                    ) {
+                        const password = await getServerPassword(serverWithAuth.id);
 
                         if (password) {
                             logger.info('Authenticating server', {
@@ -306,8 +316,8 @@ export const useServerAuthenticated = () => {
                 });
 
                 // Clear server credentials and saved password on failure
-                if (serverWithAuth.savePassword && localSettings) {
-                    localSettings.passwordRemove(serverWithAuth.id);
+                if (serverWithAuth.savePassword && canSaveServerPassword()) {
+                    await removeServerPassword(serverWithAuth.id);
                 }
 
                 toast.error({

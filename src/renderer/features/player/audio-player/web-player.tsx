@@ -47,7 +47,13 @@ export function WebPlayer() {
     const { crossfadeDuration, crossfadeStyle, speed, transitionType } = usePlayerProperties();
     const isMuted = usePlayerMuted();
     const volume = usePlayerVolume();
-    const { audioFadeOnStatusChange, preservePitch, transcode } = usePlaybackSettings();
+    const {
+        audioDeviceId,
+        audioFadeOnStatusChange,
+        preservePitch,
+        transcode,
+        webAudio: useWebAudioSetting,
+    } = usePlaybackSettings();
 
     const pendingLocalSeekRef = useRef(-1);
 
@@ -600,6 +606,7 @@ export function WebPlayer() {
 
     return (
         <WebPlayerEngine
+            audioDeviceId={useWebAudioSetting ? undefined : audioDeviceId}
             isMuted={isMuted}
             isTransitioning={Boolean(isTransitioning)}
             loopPlayer1={loopPlayer1}

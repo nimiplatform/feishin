@@ -395,4 +395,99 @@ describe('Feishin bounded music server proxy', () => {
         expect(lastTargetAuth).toBeUndefined();
         expect(lastTargetBody).toBe('');
     });
+
+    it('strips echoed credential query parameters and cookie/api-key headers on cross-origin redirects and blocks prior server after switch or disconnect', async () => {
+        let seenUrl = '';
+        let seenHeaders: Record<string, string | undefined> = {};
+
+        const targetServer = http.createServer((req, res) => {
+            seenUrl = req.url ?? '';
+            seenHeaders = {
+                authorization: req.headers.authorization,
+                cookie: req.headers.cookie,
+                'x-api-key': req.headers['x-api-key'] as string | undefined,
+                'x-nd-client-unique-id': req.headers['x-nd-client-unique-id'] as string | undefined,
+            };
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+        });
+        await new Promise<void>((resolve) => targetServer.listen(0, '127.0.0.1', () => resolve()));
+        cleanups.push(() => new Promise<void>((resolve) => targetServer.close(() => resolve())));
+        const targetPort = (targetServer.address() as { port: number }).port;
+        const targetOrigin = `http://127.0.0.1:${targetPort}`;
+
+        const sourceServer = http.createServer((_req, res) => {
+            res.writeHead(302, {
+                Location: `${targetOrigin}/rest/stream.view?id=track-7&v=1.13.0&c=Feishin&u=alice&s=salt1&t=tok1&apiKey=jf-secret`,
+            });
+            res.end();
+        });
+        await new Promise<void>((resolve) => sourceServer.listen(0, '127.0.0.1', () => resolve()));
+        cleanups.push(() => new Promise<void>((resolve) => sourceServer.close(() => resolve())));
+        const sourcePort = (sourceServer.address() as { port: number }).port;
+        const sourceOrigin = `http://127.0.0.1:${sourcePort}`;
+
+        const allowlist = new MusicServerOriginAllowlist(null, [sourceOrigin, targetOrigin]);
+        const proxyBase = encodeMusicServerProxyBaseUrl(sourceOrigin, 'https://feishin.invalid');
+
+        const res = await handleMusicProxyRequest(
+            new Request(
+                `${proxyBase}/rest/stream.view?id=track-7&u=alice&s=salt1&t=tok1&apiKey=jf-secret`,
+                {
+                    headers: {
+                        authorization: 'Bearer leak-me-not',
+                        cookie: 'session=secret',
+                        'x-api-key': 'secret-api-key',
+                        'x-nd-client-unique-id': 'client-123',
+                    },
+                    method: 'GET',
+                },
+            ),
+            {
+                allowlist,
+                rendererOrigin: 'https://feishin.invalid',
+            },
+        );
+
+        expect(res.status).toBe(200);
+        expect(seenHeaders.authorization).toBeUndefined();
+        expect(seenHeaders.cookie).toBeUndefined();
+        expect(seenHeaders['x-api-key']).toBeUndefined();
+        expect(seenHeaders['x-nd-client-unique-id']).toBeUndefined();
+
+        const parsedSeen = new URL(seenUrl, targetOrigin);
+        expect(parsedSeen.searchParams.get('id')).toBe('track-7');
+        expect(parsedSeen.searchParams.get('v')).toBe('1.13.0');
+        expect(parsedSeen.searchParams.get('c')).toBe('Feishin');
+        expect(parsedSeen.searchParams.get('u')).toBeNull();
+        expect(parsedSeen.searchParams.get('s')).toBeNull();
+        expect(parsedSeen.searchParams.get('t')).toBeNull();
+        expect(parsedSeen.searchParams.get('apiKey')).toBeNull();
+
+        // Switching active server to targetOrigin revokes sourceOrigin immediately.
+        await allowlist.syncOrigins([targetOrigin]);
+        const switchedRes = await handleMusicProxyRequest(
+            new Request(`${proxyBase}/rest/ping.view`),
+            {
+                allowlist,
+                rendererOrigin: 'https://feishin.invalid',
+            },
+        );
+        expect(switchedRes.status).toBe(403);
+
+        // Disconnecting clears all origins.
+        await allowlist.syncOrigins([]);
+        const targetProxyBase = encodeMusicServerProxyBaseUrl(
+            targetOrigin,
+            'https://feishin.invalid',
+        );
+        const disconnectedRes = await handleMusicProxyRequest(
+            new Request(`${targetProxyBase}/rest/ping.view`),
+            {
+                allowlist,
+                rendererOrigin: 'https://feishin.invalid',
+            },
+        );
+        expect(disconnectedRes.status).toBe(403);
+    });
 });

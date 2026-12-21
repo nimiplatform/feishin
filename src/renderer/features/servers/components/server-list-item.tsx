@@ -1,9 +1,13 @@
-import isElectron from 'is-electron';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { EditServerForm } from '/@/renderer/features/servers/components/edit-server-form';
 import { ServerSection } from '/@/renderer/features/servers/components/server-section';
+import {
+    canSaveServerPassword,
+    getServerPassword,
+    removeServerPassword,
+} from '/@/renderer/nimi/credential-vault';
 import { useAuthStoreActions } from '/@/renderer/store';
 import { Button, TimeoutButton } from '/@/shared/components/button/button';
 import { Divider } from '/@/shared/components/divider/divider';
@@ -13,8 +17,6 @@ import { Stack } from '/@/shared/components/stack/stack';
 import { Table } from '/@/shared/components/table/table';
 import { useDisclosure } from '/@/shared/hooks/use-disclosure';
 import { ServerListItem as ServerItem } from '/@/shared/types/domain-types';
-
-const localSettings = isElectron() ? window.api.localSettings : null;
 
 interface ServerListItemProps {
     server: ServerItem;
@@ -28,13 +30,12 @@ export const ServerListItem = ({ server }: ServerListItemProps) => {
 
     const handleDeleteServer = () => {
         deleteServer(server.id);
-        localSettings?.passwordRemove(server.name);
+        void removeServerPassword(server.id);
     };
 
     const handleEdit = useCallback(() => {
-        if (!edit && localSettings && server.savePassword) {
-            localSettings
-                .passwordGet(server.id)
+        if (!edit && canSaveServerPassword() && server.savePassword) {
+            getServerPassword(server.id)
                 .then((password: null | string) => {
                     if (password) {
                         setSavedPassword(password);

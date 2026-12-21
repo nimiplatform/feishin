@@ -30,6 +30,10 @@ import {
     useShowQueueInSidebar,
     useShowVisualizerInSidebar,
 } from '/@/renderer/store/settings.store';
+import {
+    hasMpvPlayback,
+    supportsAudioOutputDeviceSelection,
+} from '/@/renderer/utils/host-capabilities';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Button } from '/@/shared/components/button/button';
 import { Group } from '/@/shared/components/group/group';
@@ -65,6 +69,11 @@ export const PlayerConfig = () => {
         [playbackSettings, setSettings],
     );
 
+    const canSelectAudioDevice =
+        playbackSettings.type === PlayerType.LOCAL
+            ? hasMpvPlayback()
+            : supportsAudioOutputDeviceSelection();
+
     const audioOptions = useMemo(
         () => [
             {
@@ -75,10 +84,11 @@ export const PlayerConfig = () => {
             {
                 component: <AudioDeviceConfig />,
                 id: 'audioDevice',
+                isHidden: !canSelectAudioDevice,
                 label: t('setting.audioDevice'),
             },
         ],
-        [t],
+        [canSelectAudioDevice, t],
     );
 
     const transitionOptions = useMemo(
@@ -259,7 +269,7 @@ const AudioPlayerTypeConfig = () => {
                 comboboxProps={{ withinPortal: false }}
                 data={[
                     {
-                        disabled: !isElectron(),
+                        disabled: !hasMpvPlayback(),
                         label: 'MPV',
                         value: PlayerType.LOCAL,
                     },

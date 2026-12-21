@@ -115,7 +115,11 @@ export const getFeatures = (
 };
 
 export const getClientType = (): string => {
-    if (isElectron()) {
+    const hasNimiDesktopHost =
+        typeof window !== 'undefined' &&
+        typeof (window as { feishinNimiHost?: unknown }).feishinNimiHost === 'object' &&
+        (window as { feishinNimiHost?: unknown }).feishinNimiHost !== null;
+    if (isElectron() || hasNimiDesktopHost) {
         return 'Desktop Client';
     }
     const agent = navigator.userAgent;

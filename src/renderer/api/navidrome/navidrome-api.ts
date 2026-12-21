@@ -1,22 +1,28 @@
 import { initClient, initContract } from '@ts-rest/core';
-import axios, { AxiosError, AxiosResponse, isAxiosError, Method } from 'axios';
-import isElectron from 'is-electron';
+import axios, { AxiosError, AxiosRequestConfig, AxiosResponse, isAxiosError, Method } from 'axios';
 import debounce from 'lodash/debounce';
 import omitBy from 'lodash/omitBy';
 import qs from 'qs';
 
 import i18n from '/@/i18n/i18n';
 import { validateResponse } from '/@/renderer/api/response-validation';
-import { authenticationFailure } from '/@/renderer/api/utils';
-import { getProxiedServerUrl, toProxiedMusicServerUrl } from '/@/renderer/nimi/music-proxy-client';
+import {
+    authenticationFailure,
+    getBoundServerId,
+    type ServerBoundAxiosRequestConfig,
+} from '/@/renderer/api/utils';
+import { canSaveServerPassword, getServerPassword } from '/@/renderer/nimi/credential-vault';
+import {
+    assertRequestMatchesServerOrigin,
+    getProxiedServerUrl,
+    toProxiedMusicServerUrl,
+} from '/@/renderer/nimi/music-proxy-client';
 import { useAuthStore } from '/@/renderer/store';
 import { logger } from '/@/renderer/utils/logger';
 import { ndType } from '/@/shared/api/navidrome/navidrome-types';
 import { resultWithHeaders } from '/@/shared/api/utils';
 import { toast } from '/@/shared/components/toast/toast';
 import { ServerListItemWithCredential } from '/@/shared/types/domain-types';
-
-const localSettings = isElectron() ? window.api.localSettings : null;
 
 const c = initContract();
 
@@ -299,7 +305,8 @@ export const contract = c.router({
     },
 });
 
-const axiosClient = axios.create({});
+export const ndAxiosClient = axios.create({});
+const axiosClient = ndAxiosClient;
 
 axiosClient.defaults.paramsSerializer = (params) => {
     return qs.stringify(params, { arrayFormat: 'repeat' });
@@ -352,33 +359,45 @@ const waitForResult = async (count = 0): Promise<void> => {
 
 const limitedFail = debounce(authenticationFailure, RETRY_DELAY_MS);
 const TIMEOUT_ERROR = Error();
+const STALE_SERVER_ERROR = Error();
 
 axiosClient.interceptors.response.use(
     (response) => {
-        const serverId = useAuthStore.getState().currentServer?.id;
+        const activeServerId = useAuthStore.getState().currentServer?.id;
+        const boundServerId = getBoundServerId(response.config);
 
-        if (serverId) {
+        if (boundServerId && activeServerId && boundServerId === activeServerId) {
             const headerCredential = response.headers['x-nd-authorization'] as string | undefined;
 
             if (headerCredential) {
-                useAuthStore.getState().actions.updateServer(serverId, {
+                useAuthStore.getState().actions.updateServer(activeServerId, {
                     ndCredential: headerCredential,
                 });
             }
-        }
 
-        authSuccess = true;
+            authSuccess = true;
+        }
 
         return response;
     },
     (error) => {
         if (error.response && error.response.status === 401) {
             const currentServer = useAuthStore.getState().currentServer;
+            const boundServerId = getBoundServerId(error.config);
+            if (!boundServerId || !currentServer || boundServerId !== currentServer.id) {
+                return Promise.reject(error);
+            }
 
-            if (localSettings && currentServer?.savePassword) {
-                return localSettings
-                    .passwordGet(currentServer.id)
+            const isStillBoundServerActive = () =>
+                useAuthStore.getState().currentServer?.id === boundServerId;
+
+            if (canSaveServerPassword() && currentServer.savePassword) {
+                return getServerPassword(boundServerId)
                     .then(async (password: null | string) => {
+                        if (!isStillBoundServerActive()) {
+                            throw STALE_SERVER_ERROR;
+                        }
+
                         authSuccess = false;
 
                         if (password === null) {
@@ -387,6 +406,10 @@ axiosClient.interceptors.response.use(
 
                         if (shouldDelay) {
                             await waitForResult();
+
+                            if (!isStillBoundServerActive()) {
+                                throw STALE_SERVER_ERROR;
+                            }
 
                             // Hopefully the delay was sufficient for authentication.
                             // Otherwise, it will require manual intervention
@@ -407,14 +430,17 @@ axiosClient.interceptors.response.use(
                             username: currentServer.username,
                         });
 
+                        if (!isStillBoundServerActive()) {
+                            throw STALE_SERVER_ERROR;
+                        }
+
                         if (res.status === 429) {
                             toast.error({
                                 message: i18n.t('error.loginRateError') as string,
                                 title: i18n.t('error.sessionExpiredError') as string,
                             });
 
-                            const serverId = currentServer.id;
-                            useAuthStore.getState().actions.updateServer(serverId, {
+                            useAuthStore.getState().actions.updateServer(boundServerId, {
                                 credential: undefined,
                                 ndCredential: undefined,
                             });
@@ -431,7 +457,7 @@ axiosClient.interceptors.response.use(
                         const newCredential = res.data.token;
                         const subsonicCredential = `u=${currentServer.username}&s=${res.data.subsonicSalt}&t=${res.data.subsonicToken}`;
 
-                        useAuthStore.getState().actions.updateServer(currentServer.id, {
+                        useAuthStore.getState().actions.updateServer(boundServerId, {
                             credential: subsonicCredential,
                             ndCredential: newCredential,
                         });
@@ -443,7 +469,10 @@ axiosClient.interceptors.response.use(
                         return axiosClient.request(error.config);
                     })
                     .catch((newError: any) => {
-                        if (newError !== TIMEOUT_ERROR) {
+                        if (newError === STALE_SERVER_ERROR) {
+                            throw error;
+                        }
+                        if (newError !== TIMEOUT_ERROR && isStillBoundServerActive()) {
                             console.error('Error when trying to reauthenticate: ', newError);
 
                             if (isAxiosError(newError) && newError.code === 'ERR_NETWORK') {
@@ -500,17 +529,25 @@ export const ndApiClient = (args: {
             try {
                 if (shouldDelay) await waitForResult();
 
-                const result = await axiosClient.request({
+                const targetUrl = `${baseUrl}/${api}`;
+                if (server && token) {
+                    assertRequestMatchesServerOrigin(targetUrl, server, forceRemoteUrl);
+                }
+
+                const requestConfig: AxiosRequestConfig & ServerBoundAxiosRequestConfig = {
                     data: body,
                     headers: {
                         ...headers,
                         ...(token && { 'x-nd-authorization': `Bearer ${token}` }),
                     },
                     method: method as Method,
+                    ...(server?.id ? { nimiBoundServerId: server.id } : {}),
                     params,
                     signal,
-                    url: `${baseUrl}/${api}`,
-                });
+                    url: targetUrl,
+                };
+
+                const result = await axiosClient.request(requestConfig);
                 validateResponse({
                     controller: 'Navidrome',
                     method,

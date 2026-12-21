@@ -1,6 +1,8 @@
 import type { NimiRequireRuntimeReason } from '@nimiplatform/app-shell';
 import type { JsonValue } from '@nimiplatform/sdk/types';
 
+import { isNimiStorageNotFoundError } from '@nimiplatform/sdk/app';
+
 import { guardNimiRuntime, isConnectionRequired } from './runtime-bridge';
 
 export const STUDIO_STORAGE_PATH = 'feishin/v1/studio.json';
@@ -9,6 +11,46 @@ export const LOCAL_STUDIO_STORAGE_KEY = 'feishin.nimi.studio.v1';
 // Keep serialized runtime JSON well under Nimi Runtime's 256 KiB single-doc limit.
 const MAX_STORED_CURATIONS = 40;
 const MAX_INLINE_COVER_ART_BYTES = 16 * 1024;
+
+export interface FeishinStudioDocument {
+    readonly curations: StudioCurationItem[];
+    readonly schemaVersion: 1;
+    readonly serverBookmarks: StudioServerBookmark[];
+    readonly updatedAt: string;
+}
+
+export type LoadStudioFromRuntimeResult =
+    | {
+          readonly document: FeishinStudioDocument;
+          readonly status: 'loaded';
+      }
+    | {
+          readonly document: null;
+          readonly status: 'not-found';
+      }
+    | {
+          readonly message: string;
+          readonly status: 'error';
+      }
+    | {
+          readonly reason: NimiRequireRuntimeReason;
+          readonly status: 'connection-required';
+      };
+
+export type SaveStudioToRuntimeResult =
+    | {
+          readonly message: string;
+          readonly status: 'error';
+      }
+    | {
+          readonly reason: NimiRequireRuntimeReason;
+          readonly status: 'connection-required';
+      }
+    | {
+          readonly savedAt: string;
+          readonly sizeBytes: number;
+          readonly status: 'saved';
+      };
 
 export interface StudioCurationItem {
     readonly content: string;
@@ -31,108 +73,6 @@ export interface StudioServerBookmark {
     readonly url: string;
 }
 
-export interface FeishinStudioDocument {
-    readonly curations: StudioCurationItem[];
-    readonly schemaVersion: 1;
-    readonly serverBookmarks: StudioServerBookmark[];
-    readonly updatedAt: string;
-}
-
-export type SaveStudioToRuntimeResult =
-    | {
-          readonly savedAt: string;
-          readonly sizeBytes: number;
-          readonly status: 'saved';
-      }
-    | {
-          readonly reason: NimiRequireRuntimeReason;
-          readonly status: 'connection-required';
-      }
-    | {
-          readonly message: string;
-          readonly status: 'error';
-      };
-
-export type LoadStudioFromRuntimeResult =
-    | {
-          readonly document: FeishinStudioDocument;
-          readonly status: 'loaded';
-      }
-    | {
-          readonly document: null;
-          readonly status: 'not-found';
-      }
-    | {
-          readonly reason: NimiRequireRuntimeReason;
-          readonly status: 'connection-required';
-      }
-    | {
-          readonly message: string;
-          readonly status: 'error';
-      };
-
-/**
- * Matches Nimi Runtime's live `BridgeError` (`{ name: 'BridgeError', code: 'not-found', message: 'not-found' }`)
- * as well as standard 404 / ENOENT shapes.
- */
-export function isNotFoundError(error: unknown): boolean {
-    if (!error || typeof error !== 'object') {
-        return false;
-    }
-    const record = error as {
-        code?: unknown;
-        message?: unknown;
-        reasonCode?: unknown;
-        status?: unknown;
-        statusCode?: unknown;
-    };
-    if (record.status === 404 || record.statusCode === 404) {
-        return true;
-    }
-    const combined = `${String(record.code ?? '')} ${String(record.reasonCode ?? '')} ${String(record.message ?? '')}`.toLowerCase();
-    return (
-        combined.includes('not-found') ||
-        combined.includes('not_found') ||
-        combined.includes('not found') ||
-        combined.includes('enoent')
-    );
-}
-
-/**
- * Strips all secret fields from Feishin server entries, retaining only non-secret
- * connection bookmarks (`id`, `name`, `type`, `url`).
- */
-export function sanitizeServerBookmarks(
-    servers: ReadonlyArray<{
-        readonly id?: unknown;
-        readonly name?: unknown;
-        readonly type?: unknown;
-        readonly url?: unknown;
-    }>,
-): StudioServerBookmark[] {
-    const bookmarks: StudioServerBookmark[] = [];
-    for (const server of servers) {
-        if (
-            typeof server.id === 'string' &&
-            server.id.trim() &&
-            typeof server.name === 'string' &&
-            server.name.trim() &&
-            typeof server.type === 'string' &&
-            server.type.trim() &&
-            typeof server.url === 'string' &&
-            server.url.trim()
-        ) {
-            bookmarks.push({
-                id: server.id.trim(),
-                name: server.name.trim(),
-                type: server.type.trim(),
-                url: server.url.trim(),
-            });
-        }
-    }
-    return bookmarks;
-}
-
 export function extractTitleFromCuratorOutput(output: string, fallbackPrompt: string): string {
     const firstHeading = output
         .split(/\r?\n/u)
@@ -146,6 +86,127 @@ export function extractTitleFromCuratorOutput(output: string, fallbackPrompt: st
     }
     const cleanedPrompt = fallbackPrompt.trim().replace(/\s+/gu, ' ');
     return cleanedPrompt ? cleanedPrompt.slice(0, 72) : 'Untitled Curation';
+}
+
+/**
+ * Matches Nimi Runtime's live `BridgeError` (`{ name: 'BridgeError', code: 'not-found', message: 'not-found' }`)
+ * as well as standard 404 / ENOENT shapes.
+ */
+export function isNotFoundError(error: unknown): boolean {
+    if (isNimiStorageNotFoundError(error)) {
+        return true;
+    }
+    if (!error || typeof error !== 'object') {
+        return false;
+    }
+    const record = error as {
+        code?: unknown;
+        message?: unknown;
+        reasonCode?: unknown;
+        status?: unknown;
+        statusCode?: unknown;
+    };
+    if (record.status === 404 || record.statusCode === 404) {
+        return true;
+    }
+    const combined =
+        `${String(record.code ?? '')} ${String(record.reasonCode ?? '')} ${String(record.message ?? '')}`.toLowerCase();
+    return (
+        combined.includes('not-found') ||
+        combined.includes('not_found') ||
+        combined.includes('not found') ||
+        combined.includes('enoent')
+    );
+}
+
+export function loadLocalStudioCurations(): StudioCurationItem[] {
+    if (typeof localStorage === 'undefined') {
+        return [];
+    }
+    try {
+        const raw = localStorage.getItem(LOCAL_STUDIO_STORAGE_KEY);
+        if (!raw) return [];
+        const parsed = parseStudioDocument(JSON.parse(raw));
+        return parsed?.curations ?? [];
+    } catch {
+        return [];
+    }
+}
+
+export async function loadStudioFromRuntime(): Promise<LoadStudioFromRuntimeResult> {
+    const guard = await guardNimiRuntime({
+        action: 'storage',
+        feature: 'Music Studio Storage',
+    });
+
+    if (!guard.ok) {
+        if (isConnectionRequired(guard)) {
+            return {
+                reason: guard.reason,
+                status: 'connection-required',
+            };
+        }
+        return {
+            message: `Runtime storage unavailable (${guard.reason}).`,
+            status: 'error',
+        };
+    }
+
+    try {
+        const result = await guard.scope.client.storage.readJson(STUDIO_STORAGE_PATH);
+        const parsed = parseStudioDocument(result.value);
+        if (!parsed) {
+            return {
+                document: null,
+                status: 'not-found',
+            };
+        }
+        return {
+            document: parsed,
+            status: 'loaded',
+        };
+    } catch (error) {
+        if (isNotFoundError(error)) {
+            return {
+                document: null,
+                status: 'not-found',
+            };
+        }
+        return {
+            message: error instanceof Error ? error.message : String(error),
+            status: 'error',
+        };
+    }
+}
+
+export function mergeStudioCurations(
+    local: readonly StudioCurationItem[],
+    remote: readonly StudioCurationItem[],
+): StudioCurationItem[] {
+    const byId = new Map<string, StudioCurationItem>();
+    for (const item of remote) {
+        byId.set(item.id, item);
+    }
+    for (const item of local) {
+        const existing = byId.get(item.id);
+        if (!existing) {
+            byId.set(item.id, item);
+        } else {
+            // Preserve local cover art preview if remote stripped large data URL.
+            byId.set(item.id, {
+                ...existing,
+                ...item,
+                ...(item.coverArtDataUrl
+                    ? { coverArtDataUrl: item.coverArtDataUrl }
+                    : existing.coverArtDataUrl
+                      ? { coverArtDataUrl: existing.coverArtDataUrl }
+                      : {}),
+            });
+        }
+    }
+    return [...byId.values()]
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, MAX_STORED_CURATIONS);
 }
 
 export function normalizeStudioPayloadForJson(doc: FeishinStudioDocument): JsonValue {
@@ -199,7 +260,8 @@ export function parseStudioDocument(raw: unknown): FeishinStudioDocument | null 
             ...(typeof item.coverArtDataUrl === 'string'
                 ? { coverArtDataUrl: item.coverArtDataUrl }
                 : {}),
-            createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
+            createdAt:
+                typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
             id: item.id,
             mode: item.mode === 'liner-notes' ? 'liner-notes' : 'playlist',
             prompt: typeof item.prompt === 'string' ? item.prompt : '',
@@ -220,48 +282,39 @@ export function parseStudioDocument(raw: unknown): FeishinStudioDocument | null 
     };
 }
 
-export function mergeStudioCurations(
-    local: readonly StudioCurationItem[],
-    remote: readonly StudioCurationItem[],
-): StudioCurationItem[] {
-    const byId = new Map<string, StudioCurationItem>();
-    for (const item of remote) {
-        byId.set(item.id, item);
-    }
-    for (const item of local) {
-        const existing = byId.get(item.id);
-        if (!existing) {
-            byId.set(item.id, item);
-        } else {
-            // Preserve local cover art preview if remote stripped large data URL.
-            byId.set(item.id, {
-                ...existing,
-                ...item,
-                ...(item.coverArtDataUrl
-                    ? { coverArtDataUrl: item.coverArtDataUrl }
-                    : existing.coverArtDataUrl
-                      ? { coverArtDataUrl: existing.coverArtDataUrl }
-                      : {}),
+/**
+ * Strips all secret fields from Feishin server entries, retaining only non-secret
+ * connection bookmarks (`id`, `name`, `type`, `url`).
+ */
+export function sanitizeServerBookmarks(
+    servers: ReadonlyArray<{
+        readonly id?: unknown;
+        readonly name?: unknown;
+        readonly type?: unknown;
+        readonly url?: unknown;
+    }>,
+): StudioServerBookmark[] {
+    const bookmarks: StudioServerBookmark[] = [];
+    for (const server of servers) {
+        if (
+            typeof server.id === 'string' &&
+            server.id.trim() &&
+            typeof server.name === 'string' &&
+            server.name.trim() &&
+            typeof server.type === 'string' &&
+            server.type.trim() &&
+            typeof server.url === 'string' &&
+            server.url.trim()
+        ) {
+            bookmarks.push({
+                id: server.id.trim(),
+                name: server.name.trim(),
+                type: server.type.trim(),
+                url: server.url.trim(),
             });
         }
     }
-    return [...byId.values()]
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        .slice(0, MAX_STORED_CURATIONS);
-}
-
-export function loadLocalStudioCurations(): StudioCurationItem[] {
-    if (typeof localStorage === 'undefined') {
-        return [];
-    }
-    try {
-        const raw = localStorage.getItem(LOCAL_STUDIO_STORAGE_KEY);
-        if (!raw) return [];
-        const parsed = parseStudioDocument(JSON.parse(raw));
-        return parsed?.curations ?? [];
-    } catch {
-        return [];
-    }
+    return bookmarks;
 }
 
 export function saveLocalStudioCurations(curations: readonly StudioCurationItem[]): void {
@@ -319,52 +372,6 @@ export async function saveStudioToRuntime(
             status: 'saved',
         };
     } catch (error) {
-        return {
-            message: error instanceof Error ? error.message : String(error),
-            status: 'error',
-        };
-    }
-}
-
-export async function loadStudioFromRuntime(): Promise<LoadStudioFromRuntimeResult> {
-    const guard = await guardNimiRuntime({
-        action: 'storage',
-        feature: 'Music Studio Storage',
-    });
-
-    if (!guard.ok) {
-        if (isConnectionRequired(guard)) {
-            return {
-                reason: guard.reason,
-                status: 'connection-required',
-            };
-        }
-        return {
-            message: `Runtime storage unavailable (${guard.reason}).`,
-            status: 'error',
-        };
-    }
-
-    try {
-        const result = await guard.scope.client.storage.readJson(STUDIO_STORAGE_PATH);
-        const parsed = parseStudioDocument(result.value);
-        if (!parsed) {
-            return {
-                document: null,
-                status: 'not-found',
-            };
-        }
-        return {
-            document: parsed,
-            status: 'loaded',
-        };
-    } catch (error) {
-        if (isNotFoundError(error)) {
-            return {
-                document: null,
-                status: 'not-found',
-            };
-        }
         return {
             message: error instanceof Error ? error.message : String(error),
             status: 'error',

@@ -19,6 +19,7 @@ import {
     JellyfinSignInMethodPicker,
 } from '/@/renderer/features/servers/components/jellyfin-sign-in-method-picker';
 import { useJellyfinQuickConnect } from '/@/renderer/features/servers/hooks/use-jellyfin-quick-connect';
+import { canSaveServerPassword, saveServerPassword } from '/@/renderer/nimi/credential-vault';
 import { useNimiMusicStudioStore } from '/@/renderer/nimi/studio-store';
 import { useAuthStoreActions, useServerList } from '/@/renderer/store';
 import { normalizeServerUrl } from '/@/renderer/utils/normalize-server-url';
@@ -266,8 +267,8 @@ export const AddServerForm = ({ onCancel }: AddServerFormProps) => {
                 message: t('form.addServer.success'),
             });
 
-            if (localSettings && values.savePassword) {
-                const saved = await localSettings.passwordSet(values.password, serverItem.id);
+            if (canSaveServerPassword() && values.savePassword) {
+                const saved = await saveServerPassword(serverItem.id, values.password);
                 if (!saved) {
                     toast.error({
                         message: t('form.addServer.error', {
@@ -396,7 +397,7 @@ export const AddServerForm = ({ onCancel }: AddServerFormProps) => {
                             />
                         </>
                     )}
-                    {localSettings && form.values.type === ServerType.NAVIDROME && (
+                    {canSaveServerPassword() && form.values.type === ServerType.NAVIDROME && (
                         <Checkbox
                             label={t('form.addServer.input', {
                                 context: 'savePassword',

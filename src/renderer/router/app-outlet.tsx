@@ -5,10 +5,11 @@ import { shallow } from 'zustand/shallow';
 import { normalizeServerUrl } from '/@/renderer/features/action-required/utils/server-lock';
 import { isServerLock } from '/@/renderer/features/action-required/utils/window-properties';
 import { AppRoute } from '/@/renderer/router/routes';
-import { useAuthStore, useAuthStoreActions } from '/@/renderer/store';
+import { useAuthStore, useAuthStoreActions, useCredentialsHydrated } from '/@/renderer/store';
 import { ServerType } from '/@/shared/types/domain-types';
 
 export const AppOutlet = () => {
+    const credentialsHydrated = useCredentialsHydrated();
     const currentServer = useAuthStore(
         (state) =>
             state.currentServer
@@ -22,7 +23,13 @@ export const AppOutlet = () => {
                 : null,
         shallow,
     );
-    const { setCurrentServer, updateServer } = useAuthStoreActions();
+    const { hydrateServerCredentials, setCurrentServer, updateServer } = useAuthStoreActions();
+
+    useEffect(() => {
+        if (!credentialsHydrated) {
+            void hydrateServerCredentials().catch(() => undefined);
+        }
+    }, [credentialsHydrated, hydrateServerCredentials]);
 
     const hasServerLockMismatch = useMemo(() => {
         if (!isServerLock() || !currentServer || !window.SERVER_URL) {
@@ -52,10 +59,20 @@ export const AppOutlet = () => {
 
     // Clear selection when credentials were wiped but currentServer was left set
     useEffect(() => {
-        if (hasMissingCredentials) {
+        if (credentialsHydrated && hasMissingCredentials) {
             setCurrentServer(null);
         }
-    }, [currentServer?.id, currentServer?.type, hasMissingCredentials, setCurrentServer]);
+    }, [
+        credentialsHydrated,
+        currentServer?.id,
+        currentServer?.type,
+        hasMissingCredentials,
+        setCurrentServer,
+    ]);
+
+    if (!credentialsHydrated) {
+        return null;
+    }
 
     const isActionsRequired = !currentServer || hasServerLockMismatch || hasMissingCredentials;
 

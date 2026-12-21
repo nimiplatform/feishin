@@ -5,8 +5,16 @@ import { z } from 'zod';
 
 import i18n from '/@/i18n/i18n';
 import { validateResponse } from '/@/renderer/api/response-validation';
-import { authenticationFailure } from '/@/renderer/api/utils';
-import { getProxiedServerUrl, toProxiedMusicServerUrl } from '/@/renderer/nimi/music-proxy-client';
+import {
+    authenticationFailure,
+    getBoundServerId,
+    type ServerBoundAxiosRequestConfig,
+} from '/@/renderer/api/utils';
+import {
+    assertRequestMatchesServerOrigin,
+    getProxiedServerUrl,
+    toProxiedMusicServerUrl,
+} from '/@/renderer/nimi/music-proxy-client';
 import { useAuthStore } from '/@/renderer/store';
 import { ssType } from '/@/shared/api/subsonic/subsonic-types';
 import { hasFeature } from '/@/shared/api/utils';
@@ -394,7 +402,8 @@ export const contract = c.router({
     },
 });
 
-const axiosClient = axios.create({});
+export const ssAxiosClient = axios.create({});
+const axiosClient = ssAxiosClient;
 
 axiosClient.defaults.paramsSerializer = (params) => {
     return qs.stringify(params, { arrayFormat: 'repeat' });
@@ -407,7 +416,13 @@ axiosClient.interceptors.response.use(
             // Suppress code related to non-linked lastfm or spotify from Navidrome
             if (data['subsonic-response'].error.code !== 0) {
                 const currentServer = useAuthStore.getState().currentServer;
-                const isAuthenticated = Boolean(currentServer?.credential);
+                const boundServerId = getBoundServerId(response.config);
+                const isMatchingActiveServer = Boolean(
+                    boundServerId && currentServer && boundServerId === currentServer.id,
+                );
+                const isAuthenticated = Boolean(
+                    isMatchingActiveServer && currentServer?.credential,
+                );
                 const errorCode = data['subsonic-response'].error.code;
                 const errorMessage = data['subsonic-response'].error.message as string | undefined;
                 // Servers may return code as string ("40") — coerce before comparing
@@ -523,12 +538,18 @@ export const ssApiClient = (args: {
                 baseUrl = toProxiedMusicServerUrl(url);
             }
 
-            const request: AxiosRequestConfig = {
+            const targetUrl = `${baseUrl}/${api}`;
+            if (server && Object.keys(authParams).length > 0) {
+                assertRequestMatchesServerOrigin(targetUrl, server, forceRemoteUrl);
+            }
+
+            const request: AxiosRequestConfig & ServerBoundAxiosRequestConfig = {
                 headers,
+                ...(server?.id ? { nimiBoundServerId: server.id } : {}),
                 signal,
                 // In cases where we have a fallback, don't notify the error
                 transformResponse: silent ? silentlyTransformResponse : undefined,
-                url: `${baseUrl}/${api}`,
+                url: targetUrl,
             };
 
             const isGetTranscodeDecisionPost =

@@ -1,5 +1,5 @@
 import { initClient, initContract } from '@ts-rest/core';
-import axios, { AxiosError, AxiosResponse, isAxiosError, Method } from 'axios';
+import axios, { AxiosError, AxiosRequestConfig, AxiosResponse, isAxiosError, Method } from 'axios';
 import omitBy from 'lodash/omitBy';
 import qs from 'qs';
 import { z } from 'zod';
@@ -8,8 +8,16 @@ import packageJson from '../../../../package.json';
 
 import i18n from '/@/i18n/i18n';
 import { validateResponse } from '/@/renderer/api/response-validation';
-import { authenticationFailure } from '/@/renderer/api/utils';
-import { getProxiedServerUrl, toProxiedMusicServerUrl } from '/@/renderer/nimi/music-proxy-client';
+import {
+    authenticationFailure,
+    getBoundServerId,
+    type ServerBoundAxiosRequestConfig,
+} from '/@/renderer/api/utils';
+import {
+    assertRequestMatchesServerOrigin,
+    getProxiedServerUrl,
+    toProxiedMusicServerUrl,
+} from '/@/renderer/nimi/music-proxy-client';
 import { useAuthStore } from '/@/renderer/store';
 import { jfType } from '/@/shared/api/jellyfin/jellyfin-types';
 import { getClientType } from '/@/shared/api/utils';
@@ -455,7 +463,8 @@ export const contract = c.router({
     },
 });
 
-const axiosClient = axios.create({});
+export const jfAxiosClient = axios.create({});
+const axiosClient = jfAxiosClient;
 
 axiosClient.defaults.paramsSerializer = (params) => {
     return qs.stringify(params, { arrayFormat: 'repeat' });
@@ -468,14 +477,15 @@ axiosClient.interceptors.response.use(
     (error) => {
         if (error.response && error.response.status === 401) {
             const currentServer = useAuthStore.getState().currentServer;
+            const boundServerId = getBoundServerId(error.config);
 
-            if (currentServer) {
+            if (boundServerId && currentServer && boundServerId === currentServer.id) {
                 useAuthStore
                     .getState()
                     .actions.updateServer(currentServer.id, { credential: undefined });
-            }
 
-            authenticationFailure(currentServer);
+                authenticationFailure(currentServer);
+            }
         }
 
         return Promise.reject(error);
@@ -524,7 +534,12 @@ export const jfApiClient = (args: {
             }
 
             try {
-                const result = await axiosClient.request({
+                const targetUrl = `${baseUrl}/${api}`;
+                if (server && token) {
+                    assertRequestMatchesServerOrigin(targetUrl, server, forceRemoteUrl);
+                }
+
+                const requestConfig: AxiosRequestConfig & ServerBoundAxiosRequestConfig = {
                     data: body,
                     headers: {
                         ...headers,
@@ -533,10 +548,13 @@ export const jfApiClient = (args: {
                             : { Authorization: createAuthHeader() }),
                     },
                     method: method as Method,
+                    ...(server?.id ? { nimiBoundServerId: server.id } : {}),
                     params,
                     signal,
-                    url: `${baseUrl}/${api}`,
-                });
+                    url: targetUrl,
+                };
+
+                const result = await axiosClient.request(requestConfig);
                 validateResponse({
                     controller: 'Jellyfin',
                     method,
