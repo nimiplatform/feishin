@@ -163,8 +163,8 @@
     "ws": "^8.22.2",
     "zod": "^3.25.76",
     "zustand": "^5.1.0",
-    "@nimiplatform/sdk": "^0.27.0",
-    "@nimiplatform/app-shell": "^0.27.0",
+    "@nimiplatform/sdk": "^0.27.1",
+    "@nimiplatform/app-shell": "^0.28.0",
     "@nimiplatform/kit": "^0.27.0"
   },
   "devDependencies": {
@@ -218,7 +218,7 @@
     "vitest": "^4.1.10",
     "pngjs": "^7.0.0",
     "yaml": "^2.9.1",
-    "@nimiplatform/app-tools": "^0.18.0",
+    "@nimiplatform/app-tools": "^0.18.1",
     "@nimiplatform/nimi-coding": "^0.7.1"
   },
   "packageManager": "pnpm@10.34.9",
