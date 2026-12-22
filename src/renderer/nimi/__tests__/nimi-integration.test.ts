@@ -1,7 +1,9 @@
 import {
     NIMI_CONNECTION_REQUIRED_REASON_CODE,
     type NimiAppScope,
+    type NimiAppSessionSnapshot,
     type NimiRequireRuntimeResult,
+    type NimiShellElement,
 } from '@nimiplatform/app-shell';
 import type { NimiAIConfigSnapshot, NimiImageCapabilityProfile } from '@nimiplatform/sdk/ai';
 import type {
@@ -129,36 +131,172 @@ afterEach(() => {
         lastRuntimeSyncAt: null,
         opened: false,
         runtimeServerBookmarks: [],
+        runtimeSessionEpoch: 0,
     });
 });
 
-describe('Nimi lifecycle passive startup & revocation safety', () => {
-    it('never triggers requireNimiRuntime on passive listener attachment and preserves state on transient scope null', () => {
+function createSnapshot(
+    overrides: Partial<NimiAppSessionSnapshot> = {},
+): NimiAppSessionSnapshot {
+    return Object.freeze({
+        busy: 'none' as const,
+        identity: { status: 'signed-out' as const },
+        issue: null,
+        pendingRevocation: false,
+        revoked: false,
+        runtime: { status: 'disconnected' as const },
+        view: null,
+        webView: null,
+        ...overrides,
+    });
+}
+
+class MockNimiShell extends EventTarget {
+    private currentSnapshot: NimiAppSessionSnapshot;
+
+    constructor(initialSnapshot: NimiAppSessionSnapshot) {
+        super();
+        this.currentSnapshot = initialSnapshot;
+    }
+
+    get snapshot(): NimiAppSessionSnapshot {
+        return this.currentSnapshot;
+    }
+
+    publish(
+        next: NimiAppSessionSnapshot,
+        events: ReadonlyArray<'nimi:disconnected' | 'nimi:revoked' | 'nimi:scope-change' | 'nimi:state-change'> = [
+            'nimi:state-change',
+        ],
+    ): void {
+        this.currentSnapshot = next;
+        for (const name of events) {
+            if (name === 'nimi:state-change') {
+                this.dispatchEvent(new CustomEvent(name, { detail: { snapshot: next } }));
+            } else if (name === 'nimi:revoked') {
+                this.dispatchEvent(
+                    new CustomEvent(name, { detail: { reasonCode: next.issue?.reasonCode } }),
+                );
+            } else if (name === 'nimi:disconnected') {
+                this.dispatchEvent(
+                    new CustomEvent(name, {
+                        detail: {
+                            manual:
+                                next.runtime.status === 'disconnected' &&
+                                next.runtime.reason === 'manual-disconnect',
+                            retained: Boolean(next.view),
+                        },
+                    }),
+                );
+            } else {
+                this.dispatchEvent(
+                    new CustomEvent(name, {
+                        detail: {
+                            reason: next.revoked ? 'revoked' : 'connected',
+                            retained: Boolean(next.view),
+                            scope: next.view?.scope ?? null,
+                            viewKey: next.view?.viewKey ?? null,
+                        },
+                    }),
+                );
+            }
+        }
+    }
+}
+
+describe('Nimi lifecycle passive startup, App Shell 0.28.0 contract & account isolation', () => {
+    it('never triggers requireNimiRuntime on attach, never treats view===null as revocation, and preserves state across same-view transient disconnect and reconnect', () => {
         const requireSpy = vi.fn();
         setNimiRuntimeBridgeOverrides({ requireRuntime: requireSpy });
 
-        const target = new EventTarget();
+        const shell = new MockNimiShell(createSnapshot({ revoked: false, view: null }));
         const abortSpy = vi.fn();
         const clearCacheSpy = vi.fn();
 
-        const detach = attachNimiLifecycleListeners(target as never, {
-            onAbortAi: abortSpy,
-            onClearRuntimeCache: clearCacheSpy,
-        });
+        const detach = attachNimiLifecycleListeners(
+            shell as unknown as NimiShellElement,
+            {
+                onAbortAi: abortSpy,
+                onClearRuntimeCache: clearCacheSpy,
+            },
+        );
 
         expect(requireSpy).not.toHaveBeenCalled();
+        expect(abortSpy).not.toHaveBeenCalled();
+        expect(clearCacheSpy).not.toHaveBeenCalled();
 
-        // Transient disconnect / scope-change(null) must NOT wipe user state or runtime cache.
-        target.dispatchEvent(
-            new CustomEvent('nimi:scope-change', { detail: { scope: null, viewKey: null } }),
-        );
-        target.dispatchEvent(
-            new CustomEvent('nimi:disconnected', { detail: { manual: false, retained: true } }),
+        // Admit view-A with connection-1
+        const scope1 = createMockScope();
+        const identitySignal = new AbortController().signal;
+        shell.publish(
+            createSnapshot({
+                identity: {
+                    signal: identitySignal,
+                    status: 'signed-in',
+                    user: { accountId: 'acct-a', displayName: 'Alice' },
+                    viewKey: 'identity-1',
+                },
+                revoked: false,
+                runtime: { scope: scope1, status: 'connected' },
+                view: { scope: scope1, viewKey: 'view-a' },
+            }),
+            ['nimi:scope-change', 'nimi:state-change'],
         );
         expect(abortSpy).not.toHaveBeenCalled();
         expect(clearCacheSpy).not.toHaveBeenCalled();
 
-        // Genuine revocation aborts active AI and clears runtime-only cache, keeping local curations.
+        // Transient same-view disconnect (view stays 'view-a', scope becomes null)
+        shell.publish(
+            createSnapshot({
+                identity: {
+                    signal: identitySignal,
+                    status: 'signed-in',
+                    user: { accountId: 'acct-a', displayName: 'Alice' },
+                    viewKey: 'identity-1',
+                },
+                revoked: false,
+                runtime: { status: 'recovering' },
+                view: { scope: null, viewKey: 'view-a' },
+            }),
+            ['nimi:scope-change', 'nimi:disconnected', 'nimi:state-change'],
+        );
+        expect(abortSpy).not.toHaveBeenCalled();
+        expect(clearCacheSpy).not.toHaveBeenCalled();
+
+        // Transient desktop unavailable (view === null, identity.status === 'unavailable', revoked === false)
+        shell.publish(
+            createSnapshot({
+                identity: { status: 'unavailable' },
+                revoked: false,
+                runtime: { status: 'unavailable' },
+                view: null,
+            }),
+            ['nimi:scope-change', 'nimi:disconnected', 'nimi:state-change'],
+        );
+        expect(abortSpy).not.toHaveBeenCalled();
+        expect(clearCacheSpy).not.toHaveBeenCalled();
+
+        // Same-view reconnect with a new ephemeral connection scope.viewKey ('connection-2')
+        const scope2 = { ...createMockScope(), viewKey: 'connection-2' } as NimiAppScope;
+        shell.publish(
+            createSnapshot({
+                identity: {
+                    signal: identitySignal,
+                    status: 'signed-in',
+                    user: { accountId: 'acct-a', displayName: 'Alice' },
+                    viewKey: 'identity-1',
+                },
+                revoked: false,
+                runtime: { scope: scope2, status: 'connected' },
+                view: { scope: scope2, viewKey: 'view-a' },
+            }),
+            ['nimi:scope-change', 'nimi:state-change'],
+        );
+        expect(abortSpy).not.toHaveBeenCalled();
+        expect(clearCacheSpy).not.toHaveBeenCalled();
+
+        // Live revocation fires cleanup ONCE across back-to-back revoked + scope-change + state-change events,
+        // preserving user's saved local curations while incrementing runtimeSessionEpoch.
         const activeController = new AbortController();
         registerActiveAiAbortController(activeController);
         useNimiMusicStudioStore.setState({
@@ -176,26 +314,190 @@ describe('Nimi lifecycle passive startup & revocation safety', () => {
             runtimeServerBookmarks: [
                 { id: 'srv-1', name: 'Home Navidrome', type: 'navidrome', url: 'https://music.local' },
             ],
+            runtimeSessionEpoch: 0,
         });
 
-        target.dispatchEvent(new CustomEvent('nimi:revoked', { detail: { reasonCode: 'REVOKED' } }));
+        shell.publish(
+            createSnapshot({
+                identity: { status: 'signed-out' },
+                revoked: true,
+                runtime: { status: 'unavailable' },
+                view: null,
+            }),
+            ['nimi:revoked', 'nimi:scope-change', 'nimi:state-change'],
+        );
         expect(abortSpy).toHaveBeenCalledTimes(1);
         expect(clearCacheSpy).toHaveBeenCalledTimes(1);
 
-        // Apply the real store cleanup & verify user curations stay untouched.
+        // Apply the real store cleanup & verify user curations stay untouched while epoch advances.
         useNimiMusicStudioStore.getState().clearRuntimeSyncCache();
         expect(useNimiMusicStudioStore.getState().curations).toHaveLength(1);
         expect(useNimiMusicStudioStore.getState().lastRuntimeSyncAt).toBeNull();
         expect(useNimiMusicStudioStore.getState().runtimeServerBookmarks).toEqual([]);
+        expect(useNimiMusicStudioStore.getState().runtimeSessionEpoch).toBe(1);
 
-        // Non-retained disconnect also triggers cleanup.
-        target.dispatchEvent(
-            new CustomEvent('nimi:disconnected', { detail: { manual: true, retained: false } }),
+        // Explicit manual disconnect also triggers cleanup.
+        shell.publish(
+            createSnapshot({
+                identity: {
+                    signal: identitySignal,
+                    status: 'signed-in',
+                    user: { accountId: 'acct-a', displayName: 'Alice' },
+                    viewKey: 'identity-2',
+                },
+                revoked: false,
+                runtime: { reason: 'manual-disconnect', status: 'disconnected' },
+                view: null,
+            }),
+            ['nimi:scope-change', 'nimi:disconnected', 'nimi:state-change'],
         );
         expect(abortSpy).toHaveBeenCalledTimes(2);
         expect(clearCacheSpy).toHaveBeenCalledTimes(2);
 
         detach();
+    });
+
+    it('detects late-mount snapshot.revoked immediately on attach and isolates direct account or view switch', () => {
+        // 1. Late-mount revocation: shell is ALREADY revoked before attachNimiLifecycleListeners runs.
+        const revokedShell = new MockNimiShell(
+            createSnapshot({
+                identity: { status: 'signed-out' },
+                revoked: true,
+                runtime: { status: 'unavailable' },
+                view: null,
+            }),
+        );
+        const lateAbort = vi.fn();
+        const lateClear = vi.fn();
+        const detachRevoked = attachNimiLifecycleListeners(
+            revokedShell as unknown as NimiShellElement,
+            {
+                onAbortAi: lateAbort,
+                onClearRuntimeCache: lateClear,
+            },
+        );
+        expect(lateAbort).toHaveBeenCalledTimes(1);
+        expect(lateClear).toHaveBeenCalledTimes(1);
+        detachRevoked();
+
+        // 2. Account switch (acct-a -> acct-b) and view switch (view-b -> view-c) immediately abort & clear.
+        const scopeA = createMockScope();
+        const shell = new MockNimiShell(
+            createSnapshot({
+                identity: {
+                    signal: new AbortController().signal,
+                    status: 'signed-in',
+                    user: { accountId: 'acct-a', displayName: 'Alice' },
+                    viewKey: 'identity-1',
+                },
+                revoked: false,
+                runtime: { scope: scopeA, status: 'connected' },
+                view: { scope: scopeA, viewKey: 'view-a' },
+            }),
+        );
+        const switchAbort = vi.fn();
+        const switchClear = vi.fn();
+        const detachSwitch = attachNimiLifecycleListeners(
+            shell as unknown as NimiShellElement,
+            {
+                onAbortAi: switchAbort,
+                onClearRuntimeCache: switchClear,
+            },
+        );
+        expect(switchAbort).not.toHaveBeenCalled();
+
+        const scopeB = createMockScope();
+        shell.publish(
+            createSnapshot({
+                identity: {
+                    signal: new AbortController().signal,
+                    status: 'signed-in',
+                    user: { accountId: 'acct-b', displayName: 'Bob' },
+                    viewKey: 'identity-2',
+                },
+                revoked: false,
+                runtime: { scope: scopeB, status: 'connected' },
+                view: { scope: scopeB, viewKey: 'view-b' },
+            }),
+            ['nimi:scope-change', 'nimi:state-change'],
+        );
+        expect(switchAbort).toHaveBeenCalledTimes(1);
+        expect(switchAbort).toHaveBeenLastCalledWith('Nimi account switched');
+        expect(switchClear).toHaveBeenCalledTimes(1);
+
+        // True sign-out clears active Nimi session cleanly.
+        shell.publish(
+            createSnapshot({
+                identity: { status: 'signed-out' },
+                revoked: false,
+                runtime: { reason: 'signed-out', status: 'disconnected' },
+                view: null,
+            }),
+            ['nimi:scope-change', 'nimi:state-change'],
+        );
+        expect(switchAbort).toHaveBeenCalledTimes(2);
+        expect(switchClear).toHaveBeenCalledTimes(2);
+
+        // Signing back in as a different account (acct-c) after sign-out still triggers account-switch isolation.
+        const scopeC = createMockScope();
+        shell.publish(
+            createSnapshot({
+                identity: {
+                    signal: new AbortController().signal,
+                    status: 'signed-in',
+                    user: { accountId: 'acct-c', displayName: 'Carol' },
+                    viewKey: 'identity-3',
+                },
+                revoked: false,
+                runtime: { scope: scopeC, status: 'connected' },
+                view: { scope: scopeC, viewKey: 'view-c' },
+            }),
+            ['nimi:scope-change', 'nimi:state-change'],
+        );
+        expect(switchAbort).toHaveBeenCalledTimes(3);
+        expect(switchClear).toHaveBeenCalledTimes(3);
+
+        detachSwitch();
+    });
+
+    it('drops in-flight runtime studio load result when session is revoked before completion', async () => {
+        let resolveRead!: (value: unknown) => void;
+        const readJson = vi.fn(
+            () =>
+                new Promise((resolve) => {
+                    resolveRead = resolve;
+                }),
+        );
+        const scope = createMockScope({ readJson });
+        setNimiRuntimeBridgeOverrides({
+            requireRuntime: vi.fn(async () => ({ ok: true as const, scope })),
+        });
+
+        const loadPromise = loadStudioFromRuntime();
+        await vi.waitFor(() => expect(readJson).toHaveBeenCalledTimes(1));
+
+        // Simulate revocation aborting all active requests before readJson resolves.
+        abortAllActiveAiRequests('Nimi authorization revoked');
+        resolveRead({
+            value: {
+                curations: [
+                    {
+                        content: '# Stale Account A Secret',
+                        createdAt: '2026-12-18T00:00:00.000Z',
+                        id: 'acct-a-1',
+                        mode: 'playlist',
+                        prompt: 'secret',
+                        title: 'Stale Account A',
+                    },
+                ],
+                schemaVersion: 1,
+                serverBookmarks: [],
+                updatedAt: '2026-12-18T00:00:00.000Z',
+            },
+        });
+
+        const result = await loadPromise;
+        expect(result.status).toBe('error');
     });
 });
 

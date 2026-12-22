@@ -3,7 +3,11 @@ import type { JsonValue } from '@nimiplatform/sdk/types';
 
 import { isNimiStorageNotFoundError } from '@nimiplatform/sdk/app';
 
-import { guardNimiRuntime, isConnectionRequired } from './runtime-bridge';
+import {
+    guardNimiRuntime,
+    isConnectionRequired,
+    registerActiveAiAbortController,
+} from './runtime-bridge';
 
 export const STUDIO_STORAGE_PATH = 'feishin/v1/studio.json';
 export const LOCAL_STUDIO_STORAGE_KEY = 'feishin.nimi.studio.v1';
@@ -152,8 +156,27 @@ export async function loadStudioFromRuntime(): Promise<LoadStudioFromRuntimeResu
         };
     }
 
+    const { scope } = guard;
+    if (scope.signal.aborted) {
+        return {
+            message: 'Nimi session ended before loading studio data.',
+            status: 'error',
+        };
+    }
+
+    const controller = new AbortController();
+    const unregister = registerActiveAiAbortController(controller);
+    const onScopeAbort = () => controller.abort('scope_aborted');
+    scope.signal.addEventListener('abort', onScopeAbort, { once: true });
+
     try {
-        const result = await guard.scope.client.storage.readJson(STUDIO_STORAGE_PATH);
+        const result = await scope.client.storage.readJson(STUDIO_STORAGE_PATH);
+        if (controller.signal.aborted || scope.signal.aborted) {
+            return {
+                message: 'Nimi session ended before loading studio data.',
+                status: 'error',
+            };
+        }
         const parsed = parseStudioDocument(result.value);
         if (!parsed) {
             return {
@@ -166,6 +189,12 @@ export async function loadStudioFromRuntime(): Promise<LoadStudioFromRuntimeResu
             status: 'loaded',
         };
     } catch (error) {
+        if (controller.signal.aborted || scope.signal.aborted) {
+            return {
+                message: 'Nimi session ended before loading studio data.',
+                status: 'error',
+            };
+        }
         if (isNotFoundError(error)) {
             return {
                 document: null,
@@ -176,6 +205,9 @@ export async function loadStudioFromRuntime(): Promise<LoadStudioFromRuntimeResu
             message: error instanceof Error ? error.message : String(error),
             status: 'error',
         };
+    } finally {
+        scope.signal.removeEventListener('abort', onScopeAbort);
+        unregister();
     }
 }
 
@@ -356,6 +388,19 @@ export async function saveStudioToRuntime(
         };
     }
 
+    const { scope } = guard;
+    if (scope.signal.aborted) {
+        return {
+            message: 'Nimi session ended before saving studio data.',
+            status: 'error',
+        };
+    }
+
+    const controller = new AbortController();
+    const unregister = registerActiveAiAbortController(controller);
+    const onScopeAbort = () => controller.abort('scope_aborted');
+    scope.signal.addEventListener('abort', onScopeAbort, { once: true });
+
     const updatedAt = new Date().toISOString();
     const payload = normalizeStudioPayloadForJson({
         curations: [...curations],
@@ -365,7 +410,13 @@ export async function saveStudioToRuntime(
     });
 
     try {
-        const result = await guard.scope.client.storage.writeJson(STUDIO_STORAGE_PATH, payload);
+        const result = await scope.client.storage.writeJson(STUDIO_STORAGE_PATH, payload);
+        if (controller.signal.aborted || scope.signal.aborted) {
+            return {
+                message: 'Nimi session ended before saving studio data.',
+                status: 'error',
+            };
+        }
         return {
             savedAt: updatedAt,
             sizeBytes: result.sizeBytes,
@@ -376,5 +427,8 @@ export async function saveStudioToRuntime(
             message: error instanceof Error ? error.message : String(error),
             status: 'error',
         };
+    } finally {
+        scope.signal.removeEventListener('abort', onScopeAbort);
+        unregister();
     }
 }

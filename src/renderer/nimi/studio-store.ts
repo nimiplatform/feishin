@@ -22,6 +22,7 @@ export interface NimiMusicStudioState {
     open: () => void;
     opened: boolean;
     runtimeServerBookmarks: StudioServerBookmark[];
+    runtimeSessionEpoch: number;
     saveCuration: (item: StudioCurationItem) => void;
     setLastRuntimeSyncAt: (timestamp: null | string) => void;
     toggle: () => void;
@@ -29,10 +30,11 @@ export interface NimiMusicStudioState {
 
 export const useNimiMusicStudioStore = create<NimiMusicStudioState>((set) => ({
     clearRuntimeSyncCache: () =>
-        set({
+        set((state) => ({
             lastRuntimeSyncAt: null,
             runtimeServerBookmarks: [],
-        }),
+            runtimeSessionEpoch: state.runtimeSessionEpoch + 1,
+        })),
     close: () => set({ opened: false }),
     curations: loadLocalStudioCurations(),
     deleteCuration: (id) =>
@@ -55,6 +57,7 @@ export const useNimiMusicStudioStore = create<NimiMusicStudioState>((set) => ({
     open: () => set({ opened: true }),
     opened: false,
     runtimeServerBookmarks: [],
+    runtimeSessionEpoch: 0,
     saveCuration: (item) =>
         set((state) => {
             const next = [item, ...state.curations.filter((entry) => entry.id !== item.id)];

@@ -1,4 +1,4 @@
-import type { NimiShellElement } from '@nimiplatform/app-shell';
+import type { NimiAppSessionSnapshot, NimiShellElement } from '@nimiplatform/app-shell';
 
 import { useEffect } from 'react';
 
@@ -14,48 +14,120 @@ export interface NimiLifecycleCallbacks {
 }
 
 /**
- * Attaches strictly passive lifecycle listeners to `<nimi-shell>`.
+ * Attaches strictly passive lifecycle listeners to `<nimi-shell>` using the
+ * App Shell 0.28.0 `snapshot.revoked` / `snapshot.view` contract.
  *
  * - Never calls `requireNimiRuntime` or triggers Nimi Center on mount.
- * - Never clears user state on transient `nimi:scope-change({ scope: null })`.
- * - Never disconnects or modifies Feishin's music server authentication or playback.
- * - Aborts active AI streams and clears runtime-only sync metadata only on
- *   genuine revocation (`nimi:revoked`) or non-retained sign-out
- *   (`nimi:disconnected` with `detail.retained === false`).
+ * - Never treats `snapshot.view === null` as revocation.
+ * - Preserves active Music Studio state and Feishin's own music server connection
+ *   across same-view transient disconnects and reconnects (same `snapshot.view.viewKey`).
+ * - Immediately aborts in-flight Nimi AI/integration/storage requests and clears
+ *   Nimi runtime session state on late-mount or live revocation (`snapshot.revoked`),
+ *   true sign-out, explicit manual disconnect, or account/view switch.
  */
 export function attachNimiLifecycleListeners(
-    shell: Pick<NimiShellElement, 'addEventListener' | 'removeEventListener'>,
+    shell: Pick<NimiShellElement, 'addEventListener' | 'removeEventListener' | 'snapshot'>,
     callbacks: NimiLifecycleCallbacks,
 ): () => void {
-    const handleRevoked = () => {
-        callbacks.onAbortAi('Nimi authorization revoked');
+    let lastProcessedSnapshot: NimiAppSessionSnapshot | null = null;
+    let wasRevoked = false;
+    let wasSignedIn = false;
+    let admittedAccountId: null | string = null;
+    let activeViewKey: null | string = null;
+
+    const triggerCleanup = (reason: string) => {
+        callbacks.onAbortAi(reason);
         callbacks.onClearRuntimeCache();
     };
 
-    const handleDisconnected = (event: Event) => {
-        const detail = (event as CustomEvent<{ manual?: boolean; retained?: boolean }>).detail;
-        if (detail && detail.retained === false) {
-            callbacks.onAbortAi('Nimi session disconnected');
-            callbacks.onClearRuntimeCache();
+    const syncSnapshot = (snapshot: NimiAppSessionSnapshot) => {
+        if (snapshot === lastProcessedSnapshot) {
+            return;
+        }
+        lastProcessedSnapshot = snapshot;
+
+        if (snapshot.revoked) {
+            activeViewKey = null;
+            wasSignedIn = false;
+            if (!wasRevoked) {
+                wasRevoked = true;
+                triggerCleanup('Nimi authorization revoked');
+            }
+            return;
+        }
+        wasRevoked = false;
+
+        const nextAccountId =
+            snapshot.identity.status === 'signed-in'
+                ? (snapshot.identity.user?.accountId ?? null)
+                : null;
+        const nextViewKey = snapshot.view?.viewKey ?? null;
+
+        if (nextAccountId && admittedAccountId && nextAccountId !== admittedAccountId) {
+            admittedAccountId = nextAccountId;
+            activeViewKey = nextViewKey;
+            wasSignedIn = true;
+            triggerCleanup('Nimi account switched');
+            return;
+        }
+        if (nextAccountId && !admittedAccountId) {
+            admittedAccountId = nextAccountId;
+        }
+
+        if (nextViewKey && activeViewKey && nextViewKey !== activeViewKey) {
+            activeViewKey = nextViewKey;
+            wasSignedIn = snapshot.identity.status === 'signed-in';
+            triggerCleanup('Nimi session view changed');
+            return;
+        }
+
+        const explicitDisconnectReason =
+            snapshot.runtime.status === 'disconnected' ? snapshot.runtime.reason : undefined;
+        const signedOutAfterSignIn = wasSignedIn && snapshot.identity.status === 'signed-out';
+        if (
+            signedOutAfterSignIn ||
+            explicitDisconnectReason === 'manual-disconnect' ||
+            explicitDisconnectReason === 'signed-out'
+        ) {
+            activeViewKey = null;
+            wasSignedIn = false;
+            triggerCleanup(
+                signedOutAfterSignIn || explicitDisconnectReason === 'signed-out'
+                    ? 'Nimi session signed out'
+                    : 'Nimi session disconnected',
+            );
+            return;
+        }
+
+        if (nextViewKey) {
+            activeViewKey = nextViewKey;
+        }
+        if (snapshot.identity.status === 'signed-in') {
+            wasSignedIn = true;
         }
     };
 
-    const handleScopeChange = (event: Event) => {
-        const detail = (event as CustomEvent<{ retained?: boolean; scope?: unknown }>).detail;
-        if (detail && !detail.scope && detail.retained === false) {
-            callbacks.onAbortAi('Nimi session cleared');
-            callbacks.onClearRuntimeCache();
-        }
+    syncSnapshot(shell.snapshot);
+
+    const handleStateChange = (event: Event) => {
+        const detail = (event as CustomEvent<{ readonly snapshot: NimiAppSessionSnapshot }>).detail;
+        syncSnapshot(detail.snapshot);
     };
 
-    shell.addEventListener('nimi:revoked', handleRevoked as EventListener);
-    shell.addEventListener('nimi:disconnected', handleDisconnected as EventListener);
-    shell.addEventListener('nimi:scope-change', handleScopeChange as EventListener);
+    const handleShellTransition = () => {
+        syncSnapshot(shell.snapshot);
+    };
+
+    shell.addEventListener('nimi:state-change', handleStateChange as EventListener);
+    shell.addEventListener('nimi:scope-change', handleShellTransition as EventListener);
+    shell.addEventListener('nimi:disconnected', handleShellTransition as EventListener);
+    shell.addEventListener('nimi:revoked', handleShellTransition as EventListener);
 
     return () => {
-        shell.removeEventListener('nimi:revoked', handleRevoked as EventListener);
-        shell.removeEventListener('nimi:disconnected', handleDisconnected as EventListener);
-        shell.removeEventListener('nimi:scope-change', handleScopeChange as EventListener);
+        shell.removeEventListener('nimi:state-change', handleStateChange as EventListener);
+        shell.removeEventListener('nimi:scope-change', handleShellTransition as EventListener);
+        shell.removeEventListener('nimi:disconnected', handleShellTransition as EventListener);
+        shell.removeEventListener('nimi:revoked', handleShellTransition as EventListener);
     };
 }
 

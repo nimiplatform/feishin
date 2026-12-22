@@ -145,7 +145,13 @@ export async function checkLocalNavidromeViaNimi(options?: {
     options?.signal?.addEventListener('abort', onCallerAbort, { once: true });
 
     try {
+        if (controller.signal.aborted || scope.signal.aborted) {
+            throw new Error('Integration call aborted.');
+        }
         const catalog = await scope.client.integration.listCatalog();
+        if (controller.signal.aborted || scope.signal.aborted) {
+            throw new Error('Integration call aborted.');
+        }
         const preferredTargetRef = options?.preferredTargetRef?.trim() || null;
         const target = findNavidromeIntegrationTarget(catalog, preferredTargetRef);
         if (!target || !target.available) {
@@ -201,6 +207,10 @@ export async function checkLocalNavidromeViaNimi(options?: {
                     playlistAuthRequired = true;
                 }
             }
+        }
+
+        if (controller.signal.aborted || scope.signal.aborted) {
+            throw new Error('Integration call aborted.');
         }
 
         const effectivePlaylistCount =
@@ -381,8 +391,21 @@ export async function savePlaylistToNavidromeViaNimi(
     }
 
     const { scope } = runtimeResult;
+    const controller = new AbortController();
+    const unregister = registerActiveAiAbortController(controller);
+    const onScopeAbort = () => controller.abort('scope_aborted');
+    const onCallerAbort = () => controller.abort('caller_aborted');
+    scope.signal.addEventListener('abort', onScopeAbort, { once: true });
+    options?.signal?.addEventListener('abort', onCallerAbort, { once: true });
+
     try {
+        if (controller.signal.aborted || scope.signal.aborted) {
+            throw new Error('Integration call aborted.');
+        }
         const catalog = await scope.client.integration.listCatalog();
+        if (controller.signal.aborted || scope.signal.aborted) {
+            throw new Error('Integration call aborted.');
+        }
         const preferredTargetRef = options?.preferredTargetRef?.trim() || null;
         const target = findNavidromeIntegrationTarget(catalog, preferredTargetRef);
         if (!target || !target.available) {
@@ -417,6 +440,9 @@ export async function savePlaylistToNavidromeViaNimi(
         if (resolvedIds.length === 0 && canSearch && args.curatedOutput?.trim()) {
             const candidateQueries = extractCandidateTrackQueriesFromCuration(args.curatedOutput);
             for (const candidate of candidateQueries) {
+                if (controller.signal.aborted || scope.signal.aborted) {
+                    throw new Error('Integration call aborted.');
+                }
                 try {
                     const searchRes =
                         await invokeAndPollIntegrationCall<NavidromeIntegrationSearchResult>(
@@ -430,7 +456,7 @@ export async function savePlaylistToNavidromeViaNimi(
                                 },
                                 operation: 'library.search',
                                 pollIntervalMs: options?.pollIntervalMs,
-                                signal: options?.signal ?? scope.signal,
+                                signal: controller.signal,
                                 targetRef: target.targetRef,
                             },
                         );
@@ -440,9 +466,16 @@ export async function savePlaylistToNavidromeViaNimi(
                         resolvedIds.push(firstMatch.id);
                     }
                 } catch {
+                    if (controller.signal.aborted || scope.signal.aborted) {
+                        throw new Error('Integration call aborted.');
+                    }
                     // Continue attempting remaining curated track titles.
                 }
             }
+        }
+
+        if (controller.signal.aborted || scope.signal.aborted) {
+            throw new Error('Integration call aborted.');
         }
 
         const createdRes =
@@ -455,10 +488,14 @@ export async function savePlaylistToNavidromeViaNimi(
                     },
                     operation: 'library.create_playlist',
                     pollIntervalMs: options?.pollIntervalMs,
-                    signal: options?.signal ?? scope.signal,
+                    signal: controller.signal,
                     targetRef: target.targetRef,
                 },
             );
+
+        if (controller.signal.aborted || scope.signal.aborted) {
+            throw new Error('Integration call aborted.');
+        }
 
         return {
             matchedSongCount: resolvedIds.length,
@@ -474,6 +511,10 @@ export async function savePlaylistToNavidromeViaNimi(
                     : 'Failed to save playlist to Navidrome via Nimi Integration.',
             status: 'error',
         };
+    } finally {
+        scope.signal.removeEventListener('abort', onScopeAbort);
+        options?.signal?.removeEventListener('abort', onCallerAbort);
+        unregister();
     }
 }
 
@@ -499,8 +540,21 @@ export async function searchLocalNavidromeViaNimi(
     }
 
     const { scope } = runtimeResult;
+    const controller = new AbortController();
+    const unregister = registerActiveAiAbortController(controller);
+    const onScopeAbort = () => controller.abort('scope_aborted');
+    const onCallerAbort = () => controller.abort('caller_aborted');
+    scope.signal.addEventListener('abort', onScopeAbort, { once: true });
+    options?.signal?.addEventListener('abort', onCallerAbort, { once: true });
+
     try {
+        if (controller.signal.aborted || scope.signal.aborted) {
+            throw new Error('Integration call aborted.');
+        }
         const catalog = await scope.client.integration.listCatalog();
+        if (controller.signal.aborted || scope.signal.aborted) {
+            throw new Error('Integration call aborted.');
+        }
         const preferredTargetRef = options?.preferredTargetRef?.trim() || null;
         const target = findNavidromeIntegrationTarget(catalog, preferredTargetRef);
         if (!target || !target.available) {
@@ -531,10 +585,14 @@ export async function searchLocalNavidromeViaNimi(
                 },
                 operation: 'library.search',
                 pollIntervalMs: options?.pollIntervalMs,
-                signal: options?.signal ?? scope.signal,
+                signal: controller.signal,
                 targetRef: target.targetRef,
             },
         );
+
+        if (controller.signal.aborted || scope.signal.aborted) {
+            throw new Error('Integration call aborted.');
+        }
 
         return {
             songs: Array.isArray(res.data?.songs) ? res.data.songs : [],
@@ -549,6 +607,10 @@ export async function searchLocalNavidromeViaNimi(
                     : 'Failed to search Navidrome library via Nimi Integration.',
             status: 'error',
         };
+    } finally {
+        scope.signal.removeEventListener('abort', onScopeAbort);
+        options?.signal?.removeEventListener('abort', onCallerAbort);
+        unregister();
     }
 }
 

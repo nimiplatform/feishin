@@ -1,6 +1,8 @@
 import {
     NIMI_CONNECTION_REQUIRED_REASON_CODE,
+    type NimiAppSessionSnapshot,
     type NimiRequireRuntimeResult,
+    type NimiShellElement,
 } from '@nimiplatform/app-shell';
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -509,15 +511,41 @@ describe('Service companion credential protection, server switch, and Nimi indep
         useAuthStore.getState().actions.setCurrentServer(serverA);
 
         // Passive Nimi lifecycle events (disconnect & revocation) must NOT touch music server auth.
-        const shellTarget = new EventTarget();
-        const detach = attachNimiLifecycleListeners(shellTarget as never, {
+        let currentSnapshot: NimiAppSessionSnapshot = Object.freeze({
+            busy: 'none' as const,
+            identity: { status: 'signed-out' as const },
+            issue: null,
+            pendingRevocation: false,
+            revoked: false,
+            runtime: { status: 'disconnected' as const },
+            view: null,
+            webView: null,
+        });
+        const shellTarget = Object.assign(new EventTarget(), {});
+        Object.defineProperty(shellTarget, 'snapshot', {
+            configurable: true,
+            get: () => currentSnapshot,
+        });
+        const detach = attachNimiLifecycleListeners(shellTarget as unknown as NimiShellElement, {
             onAbortAi: vi.fn(),
             onClearRuntimeCache: () => useNimiMusicStudioStore.getState().clearRuntimeSyncCache(),
         });
 
+        currentSnapshot = Object.freeze({
+            ...currentSnapshot,
+            revoked: false,
+            runtime: { reason: 'manual-disconnect' as const, status: 'disconnected' as const },
+            view: null,
+        });
         shellTarget.dispatchEvent(
             new CustomEvent('nimi:disconnected', { detail: { manual: true, retained: false } }),
         );
+        currentSnapshot = Object.freeze({
+            ...currentSnapshot,
+            revoked: true,
+            runtime: { status: 'unavailable' as const },
+            view: null,
+        });
         shellTarget.dispatchEvent(
             new CustomEvent('nimi:revoked', { detail: { reasonCode: 'REVOKED' } }),
         );

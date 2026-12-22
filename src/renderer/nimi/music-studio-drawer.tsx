@@ -78,6 +78,7 @@ export const NimiMusicStudioDrawer = () => {
     const mergeRemoteStudio = useNimiMusicStudioStore((state) => state.mergeRemoteStudio);
     const setLastRuntimeSyncAt = useNimiMusicStudioStore((state) => state.setLastRuntimeSyncAt);
     const runtimeServerBookmarks = useNimiMusicStudioStore((state) => state.runtimeServerBookmarks);
+    const runtimeSessionEpoch = useNimiMusicStudioStore((state) => state.runtimeSessionEpoch);
 
     const currentSong = usePlayerSong();
     const serverList = useServerList();
@@ -117,6 +118,43 @@ export const NimiMusicStudioDrawer = () => {
 
     const curatorAbortRef = useRef<AbortController | null>(null);
     const artworkAbortRef = useRef<AbortController | null>(null);
+    const runtimeSessionEpochRef = useRef(runtimeSessionEpoch);
+    const previousEpochRef = useRef(runtimeSessionEpoch);
+    runtimeSessionEpochRef.current = runtimeSessionEpoch;
+
+    useEffect(() => {
+        if (previousEpochRef.current === runtimeSessionEpoch) {
+            return;
+        }
+        previousEpochRef.current = runtimeSessionEpoch;
+
+        // Clear Nimi AI & cross-app integration session state on revocation, true sign-out,
+        // or account/view switch without touching Feishin's music server or saved local curations.
+        curatorAbortRef.current?.abort('session_reset');
+        curatorAbortRef.current = null;
+        artworkAbortRef.current?.abort('session_reset');
+        artworkAbortRef.current = null;
+
+        setOutput('');
+        setIsStreaming(false);
+        setErrorMessage(null);
+        setArtworkUrl(null);
+        setIsGeneratingArtwork(false);
+        setArtworkError(null);
+        setIsCheckingNavidrome(false);
+        setNavidromeInfo(null);
+        setNavidromeTargetRef(null);
+        setNavidromeAuthNotice(false);
+        setNavidromeStatusError(null);
+        setIsSearchingNavidrome(false);
+        setNavidromeSearchTargetRef(null);
+        setNavidromeSearchResults([]);
+        setSelectedNavidromeSongIds([]);
+        setIsSavingIntegrationPlaylist(false);
+        setLastCreatedIntegrationPlaylist(null);
+        setIsSyncingSave(false);
+        setIsSyncingLoad(false);
+    }, [runtimeSessionEpoch]);
 
     useEffect(() => {
         return () => {
@@ -161,6 +199,7 @@ export const NimiMusicStudioDrawer = () => {
             return;
         }
 
+        const startEpoch = runtimeSessionEpochRef.current;
         curatorAbortRef.current?.abort('superseded');
         const controller = new AbortController();
         curatorAbortRef.current = controller;
@@ -178,6 +217,9 @@ export const NimiMusicStudioDrawer = () => {
             },
             {
                 onDelta: (_delta, fullText) => {
+                    if (runtimeSessionEpochRef.current !== startEpoch) {
+                        return;
+                    }
                     setOutput(fullText);
                 },
             },
@@ -185,6 +227,9 @@ export const NimiMusicStudioDrawer = () => {
 
         if (curatorAbortRef.current === controller) {
             curatorAbortRef.current = null;
+        }
+        if (runtimeSessionEpochRef.current !== startEpoch) {
+            return;
         }
         setIsStreaming(false);
 
@@ -215,6 +260,7 @@ export const NimiMusicStudioDrawer = () => {
             return;
         }
 
+        const startEpoch = runtimeSessionEpochRef.current;
         artworkAbortRef.current?.abort('superseded');
         const controller = new AbortController();
         artworkAbortRef.current = controller;
@@ -229,6 +275,9 @@ export const NimiMusicStudioDrawer = () => {
 
         if (artworkAbortRef.current === controller) {
             artworkAbortRef.current = null;
+        }
+        if (runtimeSessionEpochRef.current !== startEpoch) {
+            return;
         }
         setIsGeneratingArtwork(false);
 
@@ -276,10 +325,14 @@ export const NimiMusicStudioDrawer = () => {
         if (isCheckingNavidrome) {
             return;
         }
+        const startEpoch = runtimeSessionEpochRef.current;
         setIsCheckingNavidrome(true);
         setNavidromeStatusError(null);
 
         const result = await checkLocalNavidromeViaNimi();
+        if (runtimeSessionEpochRef.current !== startEpoch) {
+            return;
+        }
         setIsCheckingNavidrome(false);
 
         if (result.status === 'ready') {
@@ -300,12 +353,16 @@ export const NimiMusicStudioDrawer = () => {
         if (isSearchingNavidrome) {
             return;
         }
+        const startEpoch = runtimeSessionEpochRef.current;
         setIsSearchingNavidrome(true);
         setNavidromeStatusError(null);
 
         const result = await searchLocalNavidromeViaNimi(navidromeSearchQuery, {
             preferredTargetRef: navidromeTargetRef,
         });
+        if (runtimeSessionEpochRef.current !== startEpoch) {
+            return;
+        }
         setIsSearchingNavidrome(false);
 
         if (result.status === 'completed') {
@@ -331,6 +388,7 @@ export const NimiMusicStudioDrawer = () => {
             integrationPlaylistName.trim() ||
             (output.trim() ? extractTitleFromCuratorOutput(output, prompt) : 'AI Studio Mix');
 
+        const startEpoch = runtimeSessionEpochRef.current;
         setIsSavingIntegrationPlaylist(true);
         setNavidromeStatusError(null);
         setLastCreatedIntegrationPlaylist(null);
@@ -350,6 +408,9 @@ export const NimiMusicStudioDrawer = () => {
                 preferredTargetRef: boundTargetRef,
             },
         );
+        if (runtimeSessionEpochRef.current !== startEpoch) {
+            return;
+        }
         setIsSavingIntegrationPlaylist(false);
 
         if (result.status === 'created') {
@@ -383,10 +444,14 @@ export const NimiMusicStudioDrawer = () => {
         if (isSyncingSave) {
             return;
         }
+        const startEpoch = runtimeSessionEpochRef.current;
         setIsSyncingSave(true);
 
         const bookmarks = sanitizeServerBookmarks(Object.values(serverList));
         const result = await saveStudioToRuntime(curations, bookmarks);
+        if (runtimeSessionEpochRef.current !== startEpoch) {
+            return;
+        }
         setIsSyncingSave(false);
 
         if (result.status === 'saved') {
@@ -403,9 +468,13 @@ export const NimiMusicStudioDrawer = () => {
         if (isSyncingLoad) {
             return;
         }
+        const startEpoch = runtimeSessionEpochRef.current;
         setIsSyncingLoad(true);
 
         const result = await loadStudioFromRuntime();
+        if (runtimeSessionEpochRef.current !== startEpoch) {
+            return;
+        }
         setIsSyncingLoad(false);
 
         if (result.status === 'loaded') {

@@ -17,7 +17,10 @@ import {
     savePlaylistToNavidromeViaNimi,
     searchLocalNavidromeViaNimi,
 } from '../navidrome-integration';
-import { setNimiRuntimeBridgeOverrides } from '../runtime-bridge';
+import {
+    abortAllActiveAiRequests,
+    setNimiRuntimeBridgeOverrides,
+} from '../runtime-bridge';
 
 function createIntegrationScope(overrides: {
     getCall?: ReturnType<typeof vi.fn>;
@@ -550,5 +553,80 @@ describe('Feishin renderer music proxy URL builder & Navidrome Nimi Integration'
         );
         expect(emptyPermsSave.status).toBe('unavailable');
         expect(invoke).toHaveBeenCalledTimes(1);
+    });
+
+    it('aborts in-flight Navidrome search and playlist save when Nimi session is revoked or switched', async () => {
+        const target: NimiIntegrationTarget = {
+            accountLabel: 'local',
+            available: true,
+            displayName: 'Navidrome',
+            integrationId: NAVIDROME_LIBRARY_INTEGRATION_ID,
+            kind: 'app',
+            operations: [],
+            permittedOperations: ['library.search', 'library.create_playlist'],
+            skill: 'Navidrome library',
+            targetRef: 'target-nd-1',
+        };
+
+        let resolveCatalog!: (rows: readonly NimiIntegrationTarget[]) => void;
+        const invoke = vi.fn();
+        const scope = createIntegrationScope({
+            invoke,
+            listCatalog: vi.fn(
+                () =>
+                    new Promise<readonly NimiIntegrationTarget[]>((resolve) => {
+                        resolveCatalog = resolve;
+                    }),
+            ),
+        });
+        setNimiRuntimeBridgeOverrides({
+            requireRuntime: vi.fn(async (): Promise<NimiRequireRuntimeResult> => ({
+                ok: true,
+                scope,
+            })),
+        });
+
+        const savePromise = savePlaylistToNavidromeViaNimi({
+            name: 'Account A Mix',
+            songIds: ['song-1'],
+        });
+        await vi.waitFor(() => expect(scope.client.integration.listCatalog).toHaveBeenCalledTimes(1));
+
+        // Account switch / revocation aborts all active requests before listCatalog finishes.
+        abortAllActiveAiRequests('Nimi account switched');
+        resolveCatalog([target]);
+
+        const saveResult = await savePromise;
+        expect(saveResult.status).toBe('error');
+        expect(invoke).not.toHaveBeenCalled();
+
+        // Also verify in-flight search aborts during polling without leaking results.
+        let resolveSearchCatalog!: (rows: readonly NimiIntegrationTarget[]) => void;
+        const searchScope = createIntegrationScope({
+            invoke,
+            listCatalog: vi.fn(
+                () =>
+                    new Promise<readonly NimiIntegrationTarget[]>((resolve) => {
+                        resolveSearchCatalog = resolve;
+                    }),
+            ),
+        });
+        setNimiRuntimeBridgeOverrides({
+            requireRuntime: vi.fn(async (): Promise<NimiRequireRuntimeResult> => ({
+                ok: true,
+                scope: searchScope,
+            })),
+        });
+
+        const searchPromise = searchLocalNavidromeViaNimi('midnight');
+        await vi.waitFor(() =>
+            expect(searchScope.client.integration.listCatalog).toHaveBeenCalledTimes(1),
+        );
+        abortAllActiveAiRequests('Nimi authorization revoked');
+        resolveSearchCatalog([target]);
+
+        const searchResult = await searchPromise;
+        expect(searchResult.status).toBe('error');
+        expect(invoke).not.toHaveBeenCalled();
     });
 });
