@@ -40,5 +40,5 @@ Feishin separates direct music streaming from Nimi cross-app library actions:
 
 ## Help and source
 
-- Report Nimi edition issues: https://github.com/nimiplatform/feishin/issues
+- Report Nimi edition issues: [Nimi Issues](https://github.com/nimiplatform/nimi/issues)
 - Upstream Feishin project (GPL-3.0): https://github.com/jeffvli/feishin

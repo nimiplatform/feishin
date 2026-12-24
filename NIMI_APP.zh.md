@@ -40,5 +40,5 @@ Feishin 明确区分直接流媒体播放协议与 Nimi 跨应用集成调用：
 
 ## 获取帮助
 
-- Nimi 版本问题反馈：https://github.com/nimiplatform/feishin/issues
+- Nimi 版本问题反馈：[Nimi Issues](https://github.com/nimiplatform/nimi/issues)
 - 上游 Feishin 项目（GPL-3.0）：https://github.com/jeffvli/feishin
